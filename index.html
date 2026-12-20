@@ -71,6 +71,21 @@ label.lbl{font-weight:700;font-size:.92rem}
 .expected bdi{font-weight:700}
 .reveal{max-width:520px;width:100%;margin:6px auto 0;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--plate)}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
+.dk{position:relative}
+#deckbtn{max-width:min(60vw,420px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dkpanel{position:absolute;inset-inline-start:0;top:calc(100% + 6px);z-index:30;width:min(440px,92vw);max-height:65vh;display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;box-shadow:0 12px 32px rgba(0,0,0,.25)}
+.dkpanel[hidden]{display:none}
+#dkfilter{background:var(--field);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:16px}
+#dklist{overflow:auto;flex:1;min-height:0}
+.dkrow{display:flex;align-items:center;gap:8px;padding:7px 4px;padding-inline-start:calc(4px + var(--lv)*18px);border-radius:8px;cursor:pointer}
+.dkrow:hover{background:var(--tile)}
+.dkrow input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.dkrow .n{margin-inline-start:auto;color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
+.dkrow.top{font-weight:700}
+.dkrow.cov{color:var(--muted)}
+.dkfoot{display:flex;gap:8px;align-items:center}
+.dkfoot .sub{margin-inline-end:auto}
+@media (max-width:860px){.dkpanel{position:fixed;inset:auto 8px max(8px,env(safe-area-inset-bottom,0px)) 8px;top:auto;width:auto;max-height:75vh}}
 .empty{padding:40px;text-align:center;color:var(--muted)}
 @media (max-width:860px){
   .layout{grid-template-columns:1fr}
@@ -89,8 +104,14 @@ label.lbl{font-weight:700;font-size:.92rem}
 <div class="wrap" dir="rtl">
   <header class="top">
     <h1 id="title">Functional Anatomy<small>פינים מתוך חפיסת Anki</small></h1>
-    <label for="deck" class="sub">חפיסה</label>
-    <select id="deck"></select>
+    <div class="dk">
+      <button class="btn" id="deckbtn" aria-expanded="false" aria-controls="dkpanel">חפיסות</button>
+      <div class="dkpanel" id="dkpanel" hidden>
+        <input id="dkfilter" type="search" placeholder="סינון חפיסות…" autocomplete="off">
+        <div id="dklist"></div>
+        <div class="dkfoot"><span id="dkcount" class="sub"></span><button class="btn" id="dkclear">ניקוי</button><button class="btn primary" id="dkdone">סיום</button></div>
+      </div>
+    </div>
     <select id="order" aria-label="סדר">
       <option value="seq">לפי הסדר</option>
       <option value="rnd">ערבוב</option>
@@ -118,7 +139,7 @@ label.lbl{font-weight:700;font-size:.92rem}
 </div>
 
 <script>
-const S = {data:null, deckIdx:0, list:[], pos:0, zoom:100, packs:{}, urls:{}, prog:{}, answered:null, order:'seq'};
+const S = {data:null, sel:[], K:'', list:[], pos:0, zoom:100, packs:{}, urls:{}, prog:{}, answered:null, order:'seq'};
 const $ = s => document.querySelector(s);
 const store = {
   get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},
@@ -218,21 +239,50 @@ function deckCards(i){
   S.data.decks.forEach(x=>{ const p=x.path.join('\x1f'); if(p===pre||p.startsWith(pre+'\x1f')) out.push(...x.cards) });
   return out;
 }
+function covered(i){ // an ancestor of deck i is selected
+  const p=S.data.decks[i].path.join('\x1f');
+  return S.sel.some(j=>{ const q=S.data.decks[j].path.join('\x1f'); return j!==i && p.startsWith(q+'\x1f') });
+}
+function selCards(){ const seen=new Set(), out=[]; S.sel.forEach(i=>deckCards(i).forEach(c=>{ if(!seen.has(c)){seen.add(c);out.push(c)} })); return out; }
+function applySel(){
+  S.sel=[...new Set(S.sel)].sort((a,b)=>a-b); S.sel=S.sel.filter(i=>!covered(i));
+  if(!S.sel.length) S.sel=[0];
+  S.K=S.sel.map(i=>S.data.decks[i].id).join(',');
+  store.set('sel',S.sel.map(i=>S.data.decks[i].id));
+  const n=selCards().length, d=S.data.decks;
+  $('#deckbtn').textContent = (S.sel.length===1 ? (d[S.sel[0]].path.length===1 ? 'כל החפיסות' : deckLabel(d[S.sel[0]])) : `${S.sel.length} חפיסות`) + ` (${n.toLocaleString('he-IL')})`;
+}
+function renderDeckList(){
+  const f=$('#dkfilter').value.trim().toLowerCase(), D=S.data.decks, L=$('#dklist'), top=L.scrollTop;
+  L.innerHTML = D.map((d,i)=>{
+    if(f && !d.path.join(' ').toLowerCase().includes(f)) return '';
+    const cov=covered(i), on=cov||S.sel.includes(i), nm=d.path.length>1?d.path[d.path.length-1]:d.path[0];
+    return `<label class="dkrow ${d.path.length<=2?'top':''} ${cov?'cov':''}" style="--lv:${f?0:d.path.length-1}"><input type="checkbox" data-i="${i}" ${on?'checked':''} ${cov?'disabled':''}><span>${esc(f?deckLabel(d):nm)}</span><span class="n">${deckCards(i).length}</span></label>`;
+  }).join('');
+  L.scrollTop=top;
+  const n=new Set(); S.sel.forEach(i=>deckCards(i).forEach(c=>n.add(c)));
+  $('#dkcount').textContent = `${S.sel.length} נבחרו · ${n.size.toLocaleString('he-IL')} כרטיסים`;
+}
+function openDecks(open){
+  const p=$('#dkpanel'); p.hidden=!open; $('#deckbtn').setAttribute('aria-expanded',open);
+  if(open){ S.selBefore=S.K; renderDeckList(); }
+  else { applySel(); if(S.K!==S.selBefore){ buildList(); renderGrid(); show(); } }
+}
 function buildList(){
-  let l = deckCards(S.deckIdx);
+  let l = selCards();
   if(S.order==='quiz'){
-    S.quiz = store.get('quiz:'+S.deckIdx,null);
+    S.quiz = store.get('quiz:'+S.K,null);
     if(S.quiz){ const v=new Set(l); S.quiz.ans=S.quiz.ans||{}; S.quiz.ids=S.quiz.ids.filter(c=>v.has(c)); if(!S.quiz.ids.length) S.quiz=null; }
     S.list = S.quiz ? S.quiz.ids : [];
-    S.pos = Math.min(store.get('pos:'+S.deckIdx+':quiz',0), Math.max(0,S.list.length-1));
+    S.pos = Math.min(store.get('pos:'+S.K+':quiz',0), Math.max(0,S.list.length-1));
     return;
   }
-  if(S.order==='rnd'){ const seed = store.get('shuffle:'+S.deckIdx,null) || Math.random(); store.set('shuffle:'+S.deckIdx,seed);
+  if(S.order==='rnd'){ const seed = store.get('shuffle:'+S.K,null) || Math.random(); store.set('shuffle:'+S.K,seed);
     let x = seed*1e9|0; const r=()=>((x=(x*1103515245+12345)&0x7fffffff)/0x7fffffff);
     l = [...l]; for(let i=l.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[l[i],l[j]]=[l[j],l[i]]} }
   if(S.order==='wrong') l = l.filter(c=>S.prog[c]==='bad');
   S.list = l;
-  S.pos = Math.min(store.get('pos:'+S.deckIdx+':'+S.order,0), Math.max(0,l.length-1));
+  S.pos = Math.min(store.get('pos:'+S.K+':'+S.order,0), Math.max(0,l.length-1));
 }
 const isDefer = () => S.order==='quiz' && S.quiz && S.quiz.defer;
 const tileState = c => {
@@ -242,19 +292,19 @@ const tileState = c => {
 };
 function setProg(id,v){
   S.prog[id]=v; store.set('prog',S.prog);
-  if(S.order==='quiz' && S.quiz){ S.quiz.res[id]=v; store.set('quiz:'+S.deckIdx,S.quiz); }
+  if(S.order==='quiz' && S.quiz){ S.quiz.res[id]=v; store.set('quiz:'+S.K,S.quiz); }
 }
 function syncQuizUI(){ const q=S.order==='quiz'; $('#qn').hidden=!q; $('#qstart').hidden=!q; $('#qdeferl').hidden=!q; }
 function startQuiz(ids, defer){
-  const all = deckCards(S.deckIdx);
+  const all = selCards();
   if(!ids){
     const n = +$('#qn').value; store.set('qn',n);
     defer = $('#qdefer').checked; store.set('qdefer',defer);
     ids = [...all]; for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]]}
     ids = ids.slice(0,Math.min(n,ids.length));
   }
-  S.quiz = {ids, res:{}, ans:{}, defer:!!defer, finished:false}; store.set('quiz:'+S.deckIdx,S.quiz);
-  store.set('pos:'+S.deckIdx+':quiz',0);
+  S.quiz = {ids, res:{}, ans:{}, defer:!!defer, finished:false}; store.set('quiz:'+S.K,S.quiz);
+  store.set('pos:'+S.K+':quiz',0);
   S.order='quiz'; $('#order').value='quiz'; syncQuizUI();
   buildList(); renderGrid(); show();
 }
@@ -332,10 +382,10 @@ function scoreHTML(){
 function summaryDefer(){
   const q=S.quiz; q.finished=true;
   q.ids.forEach(c=>{ if(q.res[c]===undefined && S.data.cards[c].a){ q.res[c]='bad'; S.prog[c]='bad'; } });
-  store.set('prog',S.prog); store.set('quiz:'+S.deckIdx,q);
+  store.set('prog',S.prog); store.set('quiz:'+S.K,q);
   const main=$('#main');
   main.innerHTML = `<div class="q-head"><h2>סיום המבחן</h2></div><div id="sc">${scoreHTML()}</div>
-    <div class="rvlist" id="rvl" data-q="${S.deckIdx}">${q.ids.map((c,i)=>`<div class="result ${rvState(i).cls}" id="rv${i}">${rvInner(i)}</div>`).join('')}</div>`;
+    <div class="rvlist" id="rvl" data-q="${esc(S.K)}">${q.ids.map((c,i)=>`<div class="result ${rvState(i).cls}" id="rv${i}">${rvInner(i)}</div>`).join('')}</div>`;
   const io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting){ io.unobserve(en.target); fillReveal(en.target) } }),{rootMargin:'400px'});
   main.querySelectorAll('#rvl .reveal').forEach(el=>io.observe(el));
   main.onclick=e=>{
@@ -365,7 +415,7 @@ function renderStats(){
     $('#stats').innerHTML = `<span>נענו <b>${n}</b></span><span>במבחן <b>${ids.length}</b></span>`; return; }
   if(S.order==='quiz' && S.quiz){ const ids=S.quiz.ids; let ok=0,bad=0; ids.forEach(c=>{ if(S.quiz.res[c]==='ok')ok++; else if(S.quiz.res[c]==='bad')bad++ });
     $('#stats').innerHTML = `<span>נכון <b>${ok}</b></span><span>שגוי <b>${bad}</b></span><span>במבחן <b>${ids.length}</b></span>`; return; }
-  const all = deckCards(S.deckIdx); let ok=0,bad=0; all.forEach(c=>{ if(S.prog[c]==='ok')ok++; else if(S.prog[c]==='bad')bad++ });
+  const all = selCards(); let ok=0,bad=0; all.forEach(c=>{ if(S.prog[c]==='ok')ok++; else if(S.prog[c]==='bad')bad++ });
   $('#stats').innerHTML = `<span>נכון <b>${ok}</b></span><span>שגוי <b>${bad}</b></span><span>סה״כ <b>${all.length}</b></span>`;
 }
 function deckLabel(d){ return d.path.slice(1).join(' › ') || d.path[0] }
@@ -377,9 +427,9 @@ async function show(){
     main.innerHTML = `<div class="empty">${S.order==='quiz'?'בחרו כמה כרטיסים לכלול ולחצו ״מבחן חדש״. הכרטיסים יוגרלו מהחפיסה הנבחרת (כולל תתי-חפיסות).':S.order==='wrong'?'אין כרטיסים שסומנו כשגויים בחפיסה הזו.':'אין כרטיסים בחפיסה הזו. בחרו חפיסה אחרת.'}</div>`;
     updateTiles(); return;
   }
-  store.set('pos:'+S.deckIdx+':'+S.order, S.pos);
+  store.set('pos:'+S.K+':'+S.order, S.pos);
   if(isDefer() && S.quiz.finished){
-    const rv=$('#rvl'); if(rv && rv.dataset.q===String(S.deckIdx)){ updateTiles(); return; }
+    const rv=$('#rvl'); if(rv && rv.dataset.q===S.K){ updateTiles(); return; }
     return summaryDefer();
   }
   main.onclick=null;
@@ -440,7 +490,7 @@ async function submit(giveUp){
   if(isDefer()){
     if(card.a && !giveUp && !val.trim()){ $('#answer').focus(); return; }
     S.quiz.ans[id] = (card.a && !giveUp) ? val : '';
-    if(card.a) setProg(id, (!giveUp && check(val,card.a).ok) ? 'ok' : 'bad'); else store.set('quiz:'+S.deckIdx,S.quiz);
+    if(card.a) setProg(id, (!giveUp && check(val,card.a).ok) ? 'ok' : 'bad'); else store.set('quiz:'+S.K,S.quiz);
     if(S.pos===S.list.length-1) return summary();
     return next(1);
   }
@@ -494,7 +544,13 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='Enter' && S.answered) next(1);
 });
 $('#grid').addEventListener('click',e=>{ const t=e.target.closest('.tile'); if(!t) return; S.pos=+t.dataset.i; show(); const rv=document.getElementById('rv'+S.pos); if(rv && isDefer() && S.quiz.finished) rv.scrollIntoView({block:'start',behavior:'smooth'}); });
-$('#deck').onchange=e=>{ S.deckIdx=+e.target.value; store.set('deck',S.deckIdx); buildList(); renderGrid(); show(); };
+$('#deckbtn').onclick=e=>{ e.stopPropagation(); openDecks($('#dkpanel').hidden) };
+$('#dkdone').onclick=()=>openDecks(false);
+$('#dkclear').onclick=()=>{ S.sel=[]; renderDeckList(); };
+$('#dkfilter').oninput=renderDeckList;
+$('#dklist').onchange=e=>{ const i=+e.target.dataset.i; if(e.target.checked){ S.sel.push(i); S.sel=S.sel.filter(j=>!covered(j)); } else S.sel=S.sel.filter(j=>j!==i); renderDeckList(); };
+document.addEventListener('click',e=>{ if(!$('#dkpanel').hidden && !e.target.closest('.dk')) openDecks(false) });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !$('#dkpanel').hidden) openDecks(false) });
 $('#qstart').onclick=()=>startQuiz();
 $('#order').onchange=e=>{ S.order=e.target.value; store.set('order',S.order); syncQuizUI(); buildList(); renderGrid(); show(); };
 let resetArmed=false;
@@ -502,8 +558,8 @@ $('#reset').onclick=()=>{
   const b=$('#reset');
   if(!resetArmed){ resetArmed=true; b.textContent='ללחוץ שוב לאישור'; setTimeout(()=>{resetArmed=false;b.textContent='איפוס התקדמות'},3000); return; }
   resetArmed=false; b.textContent='איפוס התקדמות';
-  deckCards(S.deckIdx).forEach(c=>delete S.prog[c]); store.set('prog',S.prog);
-  try{ Object.keys(localStorage).filter(k=>k.startsWith('shuffle:'+S.deckIdx)||k==='quiz:'+S.deckIdx||k.startsWith('pos:'+S.deckIdx+':')).forEach(k=>localStorage.removeItem(k)) }catch(e){}
+  selCards().forEach(c=>delete S.prog[c]); store.set('prog',S.prog);
+  try{ Object.keys(localStorage).filter(k=>k.startsWith('shuffle:'+S.K)||k==='quiz:'+S.K||k.startsWith('pos:'+S.K+':')).forEach(k=>localStorage.removeItem(k)) }catch(e){}
   buildList(); renderGrid(); show();
 };
 
@@ -517,10 +573,10 @@ addEventListener('resize',()=>setZoom(S.zoom));
   D.decks = D.decks.filter((d,i)=> d.path[0]!=='Default');
   D.decks = D.decks.filter((d,i)=> deckCards(i).length>0);
   $('#title').innerHTML = `${esc(D.title.replace(/_/g,' '))}<small>${D.cards.length.toLocaleString('he-IL')} פינים מתוך חפיסת Anki</small>`;
-  $('#deck').innerHTML = D.decks.map((d,i)=>`<option value="${i}">${'  '.repeat(d.path.length-1)}${esc(d.path.length>1?d.path[d.path.length-1]:d.path[0])} (${deckCards(i).length})</option>`).join('');
   S.prog = store.get('prog',{}); S.zoom = store.get('zoom',100); S.order = store.get('order','seq');
-  S.deckIdx = Math.min(store.get('deck',0), D.decks.length-1);
-  $('#deck').value = S.deckIdx; $('#order').value = S.order;
+  const ids=store.get('sel',null), byId=new Map(D.decks.map((d,i)=>[String(d.id),i]));
+  S.sel = ids ? ids.map(x=>byId.get(String(x))).filter(x=>x!=null) : [Math.min(store.get('deck',0), D.decks.length-1)];
+  applySel(); $('#order').value = S.order;
   $('#qn').value = store.get('qn',20); $('#qdefer').checked = store.get('qdefer',false); syncQuizUI();
   buildList(); renderGrid(); renderStats(); show();
 })();
