@@ -3,17 +3,19 @@
 
 usage: python3 build.py deck.apkg out_dir
 needs: pip install zstandard pillow
+writes: out_dir/data.json and out_dir/img/*.webp
 """
-import sys, os, re, json, io, base64, zipfile, sqlite3, tempfile, collections, html
+import sys, os, re, json, io, zipfile, sqlite3, tempfile, collections, html, hashlib, glob
 import zstandard
 from PIL import Image
 
 MAX_W = 1600
 QUALITY = 66
-PACK_LIMIT = 12_000_000  # bytes per image pack
 
 apkg, out = sys.argv[1], sys.argv[2]
-os.makedirs(os.path.join(out, 'packs'), exist_ok=True)
+IMG = os.path.join(out, 'img')
+os.makedirs(IMG, exist_ok=True)
+for f in glob.glob(os.path.join(IMG, '*.webp')): os.remove(f)  # drop images from older builds
 zf = zipfile.ZipFile(apkg)
 dctx = zstandard.ZstdDecompressor()
 
@@ -133,20 +135,8 @@ deck_out = []
 for did, path in sorted(decks.items(), key=lambda kv: [p.lower() for p in kv[1]]):
     deck_out.append({'id': did, 'path': path, 'cards': deck_cards.get(did, [])})
 
-# ---- images -> webp packs ----
-packs, cur, cur_size = [], [], 0
+# ---- images -> one webp file each, named by content hash (safe to cache) ----
 img_loc = {}
-def flush():
-    global cur, cur_size
-    if not cur: return
-    n = len(packs)
-    arr = []
-    for k, (gi, b) in enumerate(cur):
-        arr.append(base64.b64encode(b).decode()); img_loc[gi] = [n, k]
-    with open(os.path.join(out, 'packs', 'p%03d.json' % n), 'w') as fh:
-        json.dump(arr, fh, separators=(',', ':'))
-    packs.append('packs/p%03d.json' % n)
-    cur, cur_size = [], 0
 order = []
 seen = set()
 for did, c in cards:
@@ -160,19 +150,18 @@ for k, gi in enumerate(order):
         im = im.resize((MAX_W, round(im.height * MAX_W / im.width)), Image.LANCZOS)
     o = io.BytesIO(); im.save(o, 'WEBP', quality=QUALITY, method=5)
     b = o.getvalue()
-    if cur_size + len(b) > PACK_LIMIT: flush()
-    cur.append((gi, b)); cur_size += len(b)
+    name = 'img/%s.webp' % hashlib.sha1(b).hexdigest()[:12]
+    with open(os.path.join(out, name), 'wb') as fh: fh.write(b)
+    img_loc[gi] = name
     if k % 200 == 0: print('images', k, '/', len(order), flush=True)
-flush()
 
 data = {
     'decks': deck_out,
-    'groups': [{'w': G['w'], 'h': G['h'], 's': G['shapes'], 'i': img_loc[gi]} for gi, G in enumerate(group_list)],
+    'groups': [{'w': G['w'], 'h': G['h'], 's': G['shapes'], 'u': img_loc[gi]} for gi, G in enumerate(group_list)],
     'cards': [c for _, c in cards],
-    'packs': packs,
 }
 roots = sorted({p[0] for p in decks.values() if p[0] != 'Default'})
 data['title'] = roots[0] if roots else 'Anki'
 with open(os.path.join(out, 'data.json'), 'w', encoding='utf8') as fh:
     json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
-print('cards', len(cards), 'groups', len(group_list), 'packs', len(packs))
+print('cards', len(cards), 'groups', len(group_list), 'images', len(set(img_loc.values())))

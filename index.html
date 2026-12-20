@@ -208,6 +208,11 @@ async function getPack(n){
 }
 async function imgUrl(g){
   if(S.urls[g]) return S.urls[g];
+  const G = S.data.groups[g];
+  if(G.u){ // one file per image: wait until it has loaded, so masks never sit on a blank plate
+    return S.urls[g] = new Promise((res,rej)=>{ const im=new Image();
+      im.onload=()=>res(G.u); im.onerror=()=>{ delete S.urls[g]; rej(new Error('img')) }; im.src=G.u; });
+  }
   const [p,k] = S.data.groups[g].i;
   const arr = await getPack(p);
   const bin = atob(arr[k]), u8 = new Uint8Array(bin.length);
@@ -464,7 +469,8 @@ async function show(){
     prefetch();
   }catch(e){ $('#stage').innerHTML = `<div class="loading">לא הצלחתי לטעון את התמונה. בדקו את החיבור ונסו לרענן.</div>` }
 }
-function prefetch(){ for(let k=1;k<=3;k++){ const c=S.list[S.pos+k]; if(c!=null) getPack(S.data.groups[S.data.cards[c].g].i[0]) } }
+function prefetch(){ for(let k=1;k<=5;k++){ const c=S.list[S.pos+k]; if(c==null) continue;
+  const g=S.data.cards[c].g; if(S.data.groups[g].u) imgUrl(g).catch(()=>{}); else if(k<=3) getPack(S.data.groups[g].i[0]) } }
 function setZoom(z){
   S.zoom = Math.max(50,Math.min(400,z)); store.set('zoom',S.zoom);
   const st = $('#stage'), p = $('#stage .plate');
