@@ -4,6 +4,8 @@
 usage: python3 build.py deck.apkg out_dir
 needs: pip install zstandard pillow
 writes: out_dir/data.json and out_dir/img/*.webp
+optional: kinds.json next to build.py marks each image as
+          C cadaver/specimen photo, D drawing, B bone, R radiology, L living person
 """
 import sys, os, re, json, io, zipfile, sqlite3, tempfile, collections, html, hashlib, glob
 import zstandard
@@ -135,6 +137,22 @@ deck_out = []
 for did, path in sorted(decks.items(), key=lambda kv: [p.lower() for p in kv[1]]):
     deck_out.append({'id': did, 'path': path, 'cards': deck_cards.get(did, [])})
 
+# ---- image kinds (for the "cadavers only" filter) ----
+def dhash(b):
+    im = Image.open(io.BytesIO(b)).convert('L').resize((17, 16), Image.BILINEAR); p = im.tobytes()
+    return int(''.join('1' if p[r*17+c] > p[r*17+c+1] else '0' for r in range(16) for c in range(16)), 2)
+KINDS = {}
+kp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kinds.json')
+if os.path.exists(kp):
+    KINDS = {h: (k, int(d, 16)) for h, (k, d) in json.load(open(kp)).items()}
+def kind_of(h, b):
+    if h in KINDS: return KINDS[h][0]
+    if not KINDS: return None
+    x = dhash(b)  # image re-encoded slightly differently: match by look instead
+    best = min(KINDS.values(), key=lambda kd: bin(kd[1] ^ x).count('1'))
+    return best[0] if bin(best[1] ^ x).count('1') <= 12 else None
+kind_loc = {}
+
 # ---- images -> one webp file each, named by content hash (safe to cache) ----
 img_loc = {}
 order = []
@@ -150,14 +168,16 @@ for k, gi in enumerate(order):
         im = im.resize((MAX_W, round(im.height * MAX_W / im.width)), Image.LANCZOS)
     o = io.BytesIO(); im.save(o, 'WEBP', quality=QUALITY, method=5)
     b = o.getvalue()
-    name = 'img/%s.webp' % hashlib.sha1(b).hexdigest()[:12]
+    h = hashlib.sha1(b).hexdigest()[:12]
+    name = 'img/%s.webp' % h
+    kind_loc[gi] = kind_of(h, b)
     with open(os.path.join(out, name), 'wb') as fh: fh.write(b)
     img_loc[gi] = name
     if k % 200 == 0: print('images', k, '/', len(order), flush=True)
 
 data = {
     'decks': deck_out,
-    'groups': [{'w': G['w'], 'h': G['h'], 's': G['shapes'], 'u': img_loc[gi]} for gi, G in enumerate(group_list)],
+    'groups': [{'w': G['w'], 'h': G['h'], 's': G['shapes'], 'u': img_loc[gi], **({'k': kind_loc[gi]} if kind_loc.get(gi) else {})} for gi, G in enumerate(group_list)],
     'cards': [c for _, c in cards],
 }
 roots = sorted({p[0] for p in decks.values() if p[0] != 'Default'})
@@ -165,3 +185,6 @@ data['title'] = roots[0] if roots else 'Anki'
 with open(os.path.join(out, 'data.json'), 'w', encoding='utf8') as fh:
     json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
 print('cards', len(cards), 'groups', len(group_list), 'images', len(set(img_loc.values())))
+if KINDS:
+    miss = sum(1 for gi in img_loc if not kind_loc.get(gi))
+    print('image kinds:', dict(collections.Counter(v for v in kind_loc.values() if v)), '| unlabelled:', miss)

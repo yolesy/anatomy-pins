@@ -71,6 +71,9 @@ label.lbl{font-weight:700;font-size:.92rem}
 .expected bdi{font-weight:700}
 .reveal{max-width:520px;width:100%;margin:6px auto 0;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--plate)}
 .actions{display:flex;gap:8px;flex-wrap:wrap}
+.cadl{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink)}
+.cadl[hidden]{display:none}
+.cadl input{width:18px;height:18px;accent-color:var(--accent)}
 .dk{position:relative}
 #deckbtn{max-width:min(60vw,420px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dkpanel{position:absolute;inset-inline-start:0;top:calc(100% + 6px);z-index:30;width:min(440px,92vw);max-height:65vh;display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px;box-shadow:0 12px 32px rgba(0,0,0,.25)}
@@ -118,6 +121,7 @@ label.lbl{font-weight:700;font-size:.92rem}
       <option value="wrong">רק טעויות</option>
       <option value="quiz">מבחן אקראי</option>
     </select>
+    <label class="sub cadl" id="cadl" hidden><input type="checkbox" id="cad"> בלי איורים</label>
     <select id="qn" aria-label="מספר כרטיסים במבחן" hidden>
       <option>10</option><option>20</option><option>30</option><option>50</option><option>100</option>
     </select>
@@ -238,10 +242,11 @@ function plateHTML(card, reveal, url, cls){
 }
 
 /* ---------- deck + state ---------- */
+const cardOk = c => !S.cad || S.data.groups[S.data.cards[c].g].k!=='D';
 function deckCards(i){
   const d = S.data.decks[i], pre = d.path.join('\x1f');
   const out = [];
-  S.data.decks.forEach(x=>{ const p=x.path.join('\x1f'); if(p===pre||p.startsWith(pre+'\x1f')) out.push(...x.cards) });
+  S.data.decks.forEach(x=>{ const p=x.path.join('\x1f'); if(p===pre||p.startsWith(pre+'\x1f')) x.cards.forEach(c=>{ if(cardOk(c)) out.push(c) }) });
   return out;
 }
 function covered(i){ // an ancestor of deck i is selected
@@ -252,7 +257,7 @@ function selCards(){ const seen=new Set(), out=[]; S.sel.forEach(i=>deckCards(i)
 function applySel(){
   S.sel=[...new Set(S.sel)].sort((a,b)=>a-b); S.sel=S.sel.filter(i=>!covered(i));
   if(!S.sel.length) S.sel=[0];
-  S.K=S.sel.map(i=>S.data.decks[i].id).join(',');
+  S.K=S.sel.map(i=>S.data.decks[i].id).join(',')+(S.cad?'|c':'');
   store.set('sel',S.sel.map(i=>S.data.decks[i].id));
   const n=selCards().length, d=S.data.decks;
   $('#deckbtn').textContent = (S.sel.length===1 ? (d[S.sel[0]].path.length===1 ? 'כל החפיסות' : deckLabel(d[S.sel[0]])) : `${S.sel.length} חפיסות`) + ` (${n.toLocaleString('he-IL')})`;
@@ -429,7 +434,7 @@ async function show(){
   S.answered = null;
   const main = $('#main');
   if(!S.list.length){
-    main.innerHTML = `<div class="empty">${S.order==='quiz'?'בחרו כמה כרטיסים לכלול ולחצו ״מבחן חדש״. הכרטיסים יוגרלו מהחפיסה הנבחרת (כולל תתי-חפיסות).':S.order==='wrong'?'אין כרטיסים שסומנו כשגויים בחפיסה הזו.':'אין כרטיסים בחפיסה הזו. בחרו חפיסה אחרת.'}</div>`;
+    main.innerHTML = `<div class="empty">${S.order==='quiz'?'בחרו כמה כרטיסים לכלול ולחצו ״מבחן חדש״. הכרטיסים יוגרלו מהחפיסה הנבחרת (כולל תתי-חפיסות).':S.order==='wrong'?'אין כרטיסים שסומנו כשגויים בחפיסה הזו.':S.cad?'בחפיסות שנבחרו יש רק איורים. בטלו את ״בלי איורים״ או בחרו חפיסה אחרת.':'אין כרטיסים בחפיסה הזו. בחרו חפיסה אחרת.'}</div>`;
     updateTiles(); return;
   }
   store.set('pos:'+S.K+':'+S.order, S.pos);
@@ -558,6 +563,7 @@ $('#dklist').onchange=e=>{ const i=+e.target.dataset.i; if(e.target.checked){ S.
 document.addEventListener('click',e=>{ if(!$('#dkpanel').hidden && !e.target.closest('.dk')) openDecks(false) });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !$('#dkpanel').hidden) openDecks(false) });
 $('#qstart').onclick=()=>startQuiz();
+$('#cad').onchange=e=>{ S.cad=e.target.checked; store.set('cad',S.cad); applySel(); if(!$('#dkpanel').hidden) renderDeckList(); buildList(); renderGrid(); show(); };
 $('#order').onchange=e=>{ S.order=e.target.value; store.set('order',S.order); syncQuizUI(); buildList(); renderGrid(); show(); };
 let resetArmed=false;
 $('#reset').onclick=()=>{
@@ -582,6 +588,8 @@ addEventListener('resize',()=>setZoom(S.zoom));
   S.prog = store.get('prog',{}); S.zoom = store.get('zoom',100); S.order = store.get('order','seq');
   const ids=store.get('sel',null), byId=new Map(D.decks.map((d,i)=>[String(d.id),i]));
   S.sel = ids ? ids.map(x=>byId.get(String(x))).filter(x=>x!=null) : [Math.min(store.get('deck',0), D.decks.length-1)];
+  const hasK = D.groups.some(g=>g.k); $('#cadl').hidden = !hasK;
+  S.cad = hasK && store.get('cad',false); $('#cad').checked = S.cad;
   applySel(); $('#order').value = S.order;
   $('#qn').value = store.get('qn',20); $('#qdefer').checked = store.get('qdefer',false); syncQuizUI();
   buildList(); renderGrid(); renderStats(); show();
