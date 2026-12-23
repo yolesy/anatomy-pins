@@ -83,6 +83,9 @@ label.lbl{font-weight:700;font-size:.92rem}
 .dkrow{display:flex;align-items:center;gap:8px;padding:7px 4px;padding-inline-start:calc(4px + var(--lv)*18px);border-radius:8px;cursor:pointer}
 .dkrow:hover{background:var(--tile)}
 .dkrow input{width:18px;height:18px;accent-color:var(--accent);flex:none}
+.dktog{flex:none;width:28px;height:28px;border:0;background:none;color:var(--muted);font-size:.9rem;cursor:pointer;border-radius:6px;padding:0;margin-inline-start:-4px}
+.dktog:hover{background:var(--tile);color:var(--ink)}
+.dktog.leaf{visibility:hidden}
 .dkrow .n{margin-inline-start:auto;color:var(--muted);font-size:.85rem;font-variant-numeric:tabular-nums}
 .dkrow.top{font-weight:700}
 .dkrow.cov{color:var(--muted)}
@@ -200,6 +203,14 @@ function clash(inp, ans){
   }
   return false;
 }
+// a card can list other accepted answers (card.x)
+function checkCard(input, card){
+  const r = check(input, card.a); if(r.ok) return r;
+  for(const alt of card.x||[]){ const r2 = check(input, alt); if(r2.ok) return {ok:true, how:'part'}; if(r2.close) r.close = true; }
+  return r;
+}
+const extraHTML = card => (card.x&&card.x.length ? `<div class="why">מתקבל גם: <bdi dir="ltr">${card.x.map(esc).join(' · ')}</bdi></div>` : '')
+  + (card.e ? `<div class="note"><bdi>${esc(card.e)}</bdi></div>` : '');
 // returns {ok, how}
 function check(input, ans){
   const r = check1(input, ans); if(r.ok) return r;
@@ -287,14 +298,25 @@ function applySel(){
   S.K=S.sel.map(i=>S.data.decks[i].id).join(',')+(S.cad?'|c':'');
   store.set('sel',S.sel.map(i=>S.data.decks[i].id));
   const n=selCards().length, d=S.data.decks;
-  $('#deckbtn').textContent = (S.sel.length===1 ? (d[S.sel[0]].path.length===1 ? 'כל החפיסות' : deckLabel(d[S.sel[0]])) : `${S.sel.length} חפיסות`) + ` (${n.toLocaleString('he-IL')})`;
+  $('#deckbtn').textContent = (S.sel.length===1 ? (d[S.sel[0]].path.length===1 ? (d.filter(x=>x.path.length===1).length>1 ? d[S.sel[0]].path[0] : 'כל החפיסות') : deckLabel(d[S.sel[0]])) : `${S.sel.length} חפיסות`) + ` (${n.toLocaleString('he-IL')})`;
 }
+function deckTree(){ // parent index and "has subdecks" for every deck
+  const D=S.data.decks, idx=new Map(D.map((d,i)=>[d.path.join('\x1f'),i]));
+  S.par=D.map(d=>{ for(let k=d.path.length-1;k>0;k--){ const j=idx.get(d.path.slice(0,k).join('\x1f')); if(j!=null) return j } return -1 });
+  S.kids=D.map(()=>false); S.par.forEach(p=>{ if(p>=0) S.kids[p]=true });
+  const saved=store.get('dkcol',null);   // first visit: show top decks and their first level only
+  S.col=new Set(saved ? saved.map(String) : D.filter((d,i)=>S.kids[i] && S.par[i]>=0).map(d=>String(d.id)));
+}
+function hiddenByCollapse(i){ for(let p=S.par[i];p>=0;p=S.par[p]) if(S.col.has(String(S.data.decks[p].id))) return true; return false; }
 function renderDeckList(){
   const f=$('#dkfilter').value.trim().toLowerCase(), D=S.data.decks, L=$('#dklist'), top=L.scrollTop;
   L.innerHTML = D.map((d,i)=>{
     if(f && !d.path.join(' ').toLowerCase().includes(f)) return '';
+    if(!f && hiddenByCollapse(i)) return '';
+    const open=!S.col.has(String(d.id)), tog=f||!S.kids[i] ? `<button class="dktog leaf" tabindex="-1" aria-hidden="true"></button>`
+      : `<button class="dktog" data-t="${i}" aria-expanded="${open}" aria-label="${open?'כיווץ':'הרחבה'}">${open?'▾':'◂'}</button>`;
     const cov=covered(i), on=cov||S.sel.includes(i), nm=d.path.length>1?d.path[d.path.length-1]:d.path[0];
-    return `<label class="dkrow ${d.path.length<=2?'top':''} ${cov?'cov':''}" style="--lv:${f?0:d.path.length-1}"><input type="checkbox" data-i="${i}" ${on?'checked':''} ${cov?'disabled':''}><span>${esc(f?deckLabel(d):nm)}</span><span class="n">${deckCards(i).length}</span></label>`;
+    return `<label class="dkrow ${d.path.length<=2?'top':''} ${cov?'cov':''}" style="--lv:${f?0:d.path.length-1}">${tog}<input type="checkbox" data-i="${i}" ${on?'checked':''} ${cov?'disabled':''}><span>${esc(f?deckLabel(d):nm)}</span><span class="n">${deckCards(i).length}</span></label>`;
   }).join('');
   L.scrollTop=top;
   const n=new Set(); S.sel.forEach(i=>deckCards(i).forEach(c=>n.add(c)));
@@ -388,7 +410,7 @@ function rvInner(i){
     verdict = r==='ok'?'נכון':'לא נכון';
     if(!mine) why='לא נענה';
     body = `<div>התשובה שלכם: <bdi dir="ltr">${mine?esc(mine):'—'}</bdi></div>
-            <div class="expected">התשובה המצופה: <bdi dir="ltr">${esc(card.a)}</bdi></div>`;
+            <div class="expected">התשובה המצופה: <bdi dir="ltr">${esc(card.a)}</bdi></div>${extraHTML(card)}`;
     if(mine) acts = `<button class="btn" data-act="flip" data-i="${i}">${r==='ok'?'סמן כשגוי':'צדקתי, סמן כנכון'}</button>`;
   }else{
     verdict = r==='ok'?'ידעתי':r==='bad'?'לא ידעתי':'בדיקה עצמית';
@@ -528,13 +550,13 @@ async function submit(giveUp){
   if(isDefer()){
     if(card.a && !giveUp && !val.trim()){ $('#answer').focus(); return; }
     S.quiz.ans[id] = (card.a && !giveUp) ? val : '';
-    if(card.a) setProg(id, (!giveUp && check(val,card.a).ok) ? 'ok' : 'bad'); else store.set('quiz:'+S.K,S.quiz);
+    if(card.a) setProg(id, (!giveUp && checkCard(val,card).ok) ? 'ok' : 'bad'); else store.set('quiz:'+S.K,S.quiz);
     if(S.pos===S.list.length-1) return summary();
     return next(1);
   }
   if(card.a && !giveUp && !val.trim()){ $('#answer').focus(); return; }
   if(!card.a) return selfGrade(id, card);
-  const r = giveUp ? {ok:false} : check(val, card.a);
+  const r = giveUp ? {ok:false} : checkCard(val, card);
   S.answered = r; setProg(id, r.ok ? 'ok':'bad');
   const url = await imgUrl(card.g);
   const why = r.ok ? (r.how==='exact' ? 'התאמה מלאה' : r.how==='part' ? 'התקבל שם חלופי או חלק מהתשובה' : 'התשובה התקבלה לאחר התאמת אותיות או צורה דקדוקית')
@@ -542,7 +564,7 @@ async function submit(giveUp){
   $('#res').innerHTML = `
     <div class="result ${r.ok?'ok':'bad'}">
       <div class="verdict"><b>${r.ok?'נכון':'לא נכון'}</b><span class="why">${why}</span></div>
-      <div class="expected">התשובה המצופה: <bdi dir="ltr">${esc(card.a)}</bdi></div>
+      <div class="expected">התשובה המצופה: <bdi dir="ltr">${esc(card.a)}</bdi></div>${extraHTML(card)}
       <div class="reveal">${plateHTML(card,true,url)}</div>
       <div class="actions">
         <button class="btn primary" id="nx">${S.order==='quiz'&&S.pos===S.list.length-1?'סיום':'הבא ←'}</button>
@@ -586,6 +608,8 @@ $('#deckbtn').onclick=e=>{ e.stopPropagation(); openDecks($('#dkpanel').hidden) 
 $('#dkdone').onclick=()=>openDecks(false);
 $('#dkclear').onclick=()=>{ S.sel=[]; renderDeckList(); };
 $('#dkfilter').oninput=renderDeckList;
+$('#dklist').addEventListener('click',e=>{ const b=e.target.closest('.dktog[data-t]'); if(!b) return; e.preventDefault(); e.stopPropagation();
+  const id=String(S.data.decks[+b.dataset.t].id); S.col.has(id)?S.col.delete(id):S.col.add(id); store.set('dkcol',[...S.col]); renderDeckList(); });
 $('#dklist').onchange=e=>{ const i=+e.target.dataset.i; if(e.target.checked){ S.sel.push(i); S.sel=S.sel.filter(j=>!covered(j)); } else S.sel=S.sel.filter(j=>j!==i); renderDeckList(); };
 document.addEventListener('click',e=>{ if(!$('#dkpanel').hidden && !e.target.closest('.dk')) openDecks(false) });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape' && !$('#dkpanel').hidden) openDecks(false) });
@@ -613,6 +637,7 @@ addEventListener('resize',()=>setZoom(S.zoom));
   D.decks = D.decks.filter((d,i)=> deckCards(i).length>0);
   $('#title').innerHTML = `${esc(D.title.replace(/_/g,' '))}<small>${D.cards.length.toLocaleString('he-IL')} פינים מתוך חפיסת Anki</small>`;
   S.prog = store.get('prog',{}); S.zoom = store.get('zoom',100); S.order = store.get('order','seq');
+  deckTree();
   const ids=store.get('sel',null), byId=new Map(D.decks.map((d,i)=>[String(d.id),i]));
   S.sel = ids ? ids.map(x=>byId.get(String(x))).filter(x=>x!=null) : [Math.min(store.get('deck',0), D.decks.length-1)];
   const hasK = D.groups.some(g=>g.k); $('#cadl').hidden = !hasK;

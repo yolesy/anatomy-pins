@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Build the anatomy quiz site data from an Anki Image-Occlusion .apkg.
+"""Build the anatomy quiz site data from one or more Anki Image-Occlusion .apkg files.
 
-usage: python3 build.py deck.apkg out_dir
+usage: python3 build.py deck.apkg [other.apkg[=Top deck name] ...] out_dir
+       keep the first deck first: saved progress is tied to card order
+       "other.apkg=Technion Cards" renames that export's top-level deck
 needs: pip install zstandard pillow
 writes: out_dir/data.json and out_dir/img/*.webp
 optional: kinds.json next to build.py marks each image as
@@ -19,23 +21,15 @@ from PIL import Image
 MAX_W = 1600
 QUALITY = 66
 
-apkg, out = sys.argv[1], sys.argv[2]
+*inputs, out = sys.argv[1:]
+if not inputs: sys.exit(__doc__)
 IMG = os.path.join(out, 'img')
 os.makedirs(IMG, exist_ok=True)
 for f in glob.glob(os.path.join(IMG, '*.webp')): os.remove(f)  # drop images from older builds
-zf = zipfile.ZipFile(apkg)
 dctx = zstandard.ZstdDecompressor()
 
 def unz(b):
     return dctx.stream_reader(io.BytesIO(b)).read() if b[:4] == b'\x28\xb5\x2f\xfd' else b
-
-# ---- collection ----
-names = zf.namelist()
-tmp = tempfile.mkdtemp()
-dbp = os.path.join(tmp, 'col.db')
-src = 'collection.anki21b' if 'collection.anki21b' in names else ('collection.anki21' if 'collection.anki21' in names else 'collection.anki2')
-open(dbp, 'wb').write(unz(zf.read(src)))
-db = sqlite3.connect(dbp)
 
 # ---- media map (protobuf in new format, JSON in old) ----
 def varint(b, i):
@@ -55,40 +49,20 @@ def pb_fields(b):
         else: raise ValueError(t)
         out_.append((f, v))
     return out_
-mraw = unz(zf.read('media'))
-try:
-    media = {k: v for k, v in json.loads(mraw).items()}
-except Exception:
-    media = {}
-    for idx, (f, v) in enumerate(pb_fields(mraw)):
-        media[str(idx)] = [x for ff, x in pb_fields(v) if ff == 1][0].decode()
-name2key = {v: k for k, v in media.items()}
-def media_bytes(name):
-    return unz(zf.read(name2key[name]))
-
-# ---- decks ----
-decks = {}
-try:
-    for did, name in db.execute('select id,name from decks'):
-        decks[did] = name.split('\x1f')
-except sqlite3.OperationalError:
-    for did, d in json.loads(db.execute('select decks from col').fetchone()[0]).items():
-        decks[int(did)] = d['name'].split('::')
-
 # ---- notes / cards ----
 src_re = re.compile(r'src="([^"]+)"')
 el_re = re.compile(r'<(rect|ellipse|polygon|path|text)\b(.*?)(?:/>|>(.*?)</\1>)', re.S)
-svg_cache = {}
-def parse_svg(name):
-    if name in svg_cache: return svg_cache[name]
-    s = media_bytes(name).decode('utf8', 'replace')
+RED = ('#ff7e7e',)  # target colour in "image + typing" cards
+def parse_svg(svg):
+    s = svg.decode('utf8', 'replace') if isinstance(svg, bytes) else svg
     m = re.search(r'<svg[^>]*\bwidth="([\d.]+)"[^>]*\bheight="([\d.]+)"', s)
-    W, H = (float(m.group(1)), float(m.group(2))) if m else (0, 0)
+    v = re.search(r'<svg[^>]*\bviewBox="[\d.]+ [\d.]+ ([\d.]+) ([\d.]+)"', s)
+    W, H = (float(m.group(1)), float(m.group(2))) if m else ((float(v.group(1)), float(v.group(2))) if v else (0, 0))
     shapes = []
     for tag, attrs, inner in el_re.findall(s):
         a = dict(re.findall(r'([\w:-]+)="([^"]*)"', attrs))
         sid = a.get('id', '')
-        target = 'qshape' in a.get('class', '')
+        target = 'qshape' in a.get('class', '') or a.get('fill', '').lower() in RED
         if tag == 'rect' and 'transform' not in a:
             g = [round(float(a.get(k, 0)), 1) for k in ('x', 'y', 'width', 'height')]
         else:
@@ -96,8 +70,7 @@ def parse_svg(name):
             g = '<%s %s%s' % (tag, ' '.join('%s="%s"' % kv for kv in keep.items()),
                               ('>%s</%s>' % (inner, tag)) if inner else '/>')
         shapes.append((sid, g, target))
-    svg_cache[name] = (W, H, shapes)
-    return svg_cache[name]
+    return (W, H, shapes)
 
 def clean(x):
     x = re.sub(r'<br\s*/?>', ' / ', x)
@@ -110,34 +83,84 @@ fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixes.json')
 if os.path.exists(fp): FIXES = json.load(open(fp, encoding='utf8'))
 fixed = 0
 
-rows = db.execute('select n.id, n.flds, c.did from notes n join cards c on c.nid=n.id order by c.did, n.id').fetchall()
-groups = {}      # image -> group index
-group_list = []  # {img, w, h, shapes:[geom], ids:{sid:idx}}
+decks = {}       # deck id -> path; ids from the 2nd export on are "<n>:<id>" so they never clash
+deck_root = {}   # deck id -> index of its export
+groups = {}      # (export, image) -> group index
+group_list = []  # {img, src, w, h, shapes:[geom], ids:{sid:idx}}
 cards = []
-for nid, flds, did in rows:
-    F = flds.split('\x1f')
-    img = src_re.findall(F[2]); q = src_re.findall(F[4])
-    if not img or not q: continue
-    img = img[0]; q = q[0]
-    if img not in groups:
-        groups[img] = len(group_list)
-        group_list.append({'img': img, 'w': 0, 'h': 0, 'shapes': [], 'ids': {}})
-    G = group_list[groups[img]]
-    W, H, shapes = parse_svg(q)
-    G['w'], G['h'] = W or G['w'], H or G['h']
-    qi, ti = [], []
-    for sid, g, target in shapes:
-        key = sid or json.dumps(g)
-        if key not in G['ids']:
-            G['ids'][key] = len(G['shapes']); G['shapes'].append(g)
-        qi.append(G['ids'][key])
-        if target: ti.append(G['ids'][key])
-    c = {'g': groups[img], 'a': clean(F[3]), 'q': qi, 't': ti}
-    if clean(F[1]): c['h'] = clean(F[1])
-    if clean(F[5]): c['f'] = clean(F[5])
-    if not c['a'] and c.get('f') and not re.search(r'items/answers|[\u0590-\u05ff]', c['f']):
-        c['a'] = c.pop('f')  # answer was typed into the Footer field
-    cards.append((did, c))
+readers = []
+for n, arg in enumerate(inputs):
+    apkg, _, rename = arg.partition('=')
+    zf = zipfile.ZipFile(apkg)
+    names = zf.namelist()
+    dbp = os.path.join(tempfile.mkdtemp(), 'col.db')
+    src = 'collection.anki21b' if 'collection.anki21b' in names else ('collection.anki21' if 'collection.anki21' in names else 'collection.anki2')
+    open(dbp, 'wb').write(unz(zf.read(src)))
+    db = sqlite3.connect(dbp)
+    mraw = unz(zf.read('media'))
+    try:
+        media = {k: v for k, v in json.loads(mraw).items()}
+    except Exception:
+        media = {}
+        for idx, (f, v) in enumerate(pb_fields(mraw)):
+            media[str(idx)] = [x for ff, x in pb_fields(v) if ff == 1][0].decode()
+    name2key = {v: k for k, v in media.items()}
+    readers.append(lambda name, zf=zf, name2key=name2key: unz(zf.read(name2key[name])))
+    try:
+        dl = [(did, name.split('\x1f')) for did, name in db.execute('select id,name from decks')]
+    except sqlite3.OperationalError:
+        dl = [(int(did), d['name'].split('::')) for did, d in json.loads(db.execute('select decks from col').fetchone()[0]).items()]
+    did_map = {}
+    for did, path in dl:
+        if path[0] == 'Default' and len(path) == 1 and n: continue
+        if rename and path[0] != 'Default': path = [rename] + path[1:]
+        key = did if n == 0 else '%d:%d' % (n, did)
+        did_map[did] = key; decks[key] = path; deck_root[key] = n
+    svg_cache = {}
+    rows = db.execute('select n.id, n.flds, c.did from notes n join cards c on c.nid=n.id order by c.did, n.id').fetchall()
+    for nid, flds, did in rows:
+        F = flds.split('\x1f')
+        if did not in did_map or len(F) < 6: continue
+        typed = len(F) >= 11 and '<svg' in F[9] and src_re.search(F[1])   # "image + typing" card type
+        if typed:
+            img = src_re.findall(F[1]); q = None
+        else:
+            img = src_re.findall(F[2]); q = src_re.findall(F[4])
+            if not q: continue
+            q = q[0]
+        if not img: continue
+        img = img[0]
+        if (n, img) not in groups:
+            groups[(n, img)] = len(group_list)
+            group_list.append({'img': img, 'src': n, 'w': 0, 'h': 0, 'shapes': [], 'ids': {}})
+        G = group_list[groups[(n, img)]]
+        if typed: W, H, shapes = parse_svg(F[9])
+        else:
+            if q not in svg_cache: svg_cache[q] = parse_svg(readers[n](q))
+            W, H, shapes = svg_cache[q]
+        G['w'], G['h'] = W or G['w'], H or G['h']
+        qi, ti = [], []
+        for sid, g, target in shapes:
+            key = sid or json.dumps(g)
+            if key not in G['ids']:
+                G['ids'][key] = len(G['shapes']); G['shapes'].append(g)
+            qi.append(G['ids'][key])
+            if target: ti.append(G['ids'][key])
+        c = {'g': groups[(n, img)], 'a': clean(F[3]), 'q': qi, 't': ti}
+        if typed:
+            alt = [clean(x) for x in F[4].split('|')] + [clean(F[8])]
+            alt = [x for x in dict.fromkeys(alt) if x and x != c['a']]
+            if alt: c['x'] = alt                                   # other accepted answers
+            hint = ' · '.join(x for x in ['עמ׳ ' + clean(F[12]) if clean(F[12]) else '', clean(F[6])] if x)
+            if hint: c['h'] = hint                                 # shown while answering
+            if clean(F[7]): c['e'] = clean(F[7])                   # explanation, shown after checking
+        else:
+            if clean(F[1]): c['h'] = clean(F[1])
+            if clean(F[5]): c['f'] = clean(F[5])
+            if not c['a'] and c.get('f') and not re.search(r'items/answers|[\u0590-\u05ff]', c['f']):
+                c['a'] = c.pop('f')  # answer was typed into the Footer field
+        cards.append((did_map[did], c))
+    print(apkg, '->', ', '.join(sorted({p[0] for k, p in decks.items() if deck_root[k] == n and p[0] != 'Default'})), flush=True)
 
 # ---- image kinds (for the "cadavers only" filter) ----
 def dhash(b):
@@ -163,7 +186,7 @@ for did, c in cards:
     if c['g'] not in seen: seen.add(c['g']); order.append(c['g'])
 for k, gi in enumerate(order):
     G = group_list[gi]
-    im = Image.open(io.BytesIO(media_bytes(G['img'])))
+    im = Image.open(io.BytesIO(readers[G['src']](G['img'])))
     im = im.convert('RGB')
     if not G['w']: G['w'], G['h'] = im.size
     if im.width > MAX_W:
@@ -187,15 +210,15 @@ for did, c in cards:  # answer corrections (image-specific first, then global)
 MOVES = {}
 mp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'moves.json')
 if os.path.exists(mp): MOVES = json.load(open(mp, encoding='utf8'))
-root = sorted({p[0] for p in decks.values() if p[0] != 'Default'})
-by_path = {tuple(p[1:]): did for did, p in decks.items() if root and p[0] == root[0]}
+by_path = {(deck_root[did], tuple(p[1:])): did for did, p in decks.items() if p[0] != 'Default'}  # path below each export's top deck
 moved, bad = 0, set()
 for k, (did, c) in enumerate(cards):
     h = id_loc[c['g']]
     if h in MOVES:
-        t = by_path.get(tuple(MOVES[h]))
+        t = by_path.get((deck_root[did], tuple(MOVES[h])))
         if t is None: bad.add(' > '.join(MOVES[h])); continue
         cards[k] = (t, c); moved += 1
+bad = {b for b in bad if not any(' > '.join(k[1]) == b for k in by_path)}  # warn only if no export has that deck
 if MOVES: print('cards moved:', moved, ('| deck not found: ' + ', '.join(bad)) if bad else '')
 
 # ---- deck tree ----
@@ -213,7 +236,7 @@ data = {
     'cards': [c for _, c in cards],
 }
 roots = sorted({p[0] for p in decks.values() if p[0] != 'Default'})
-data['title'] = roots[0] if roots else 'Anki'
+data['title'] = roots[0] if len(roots) == 1 else ('Anatomy Pins' if roots else 'Anki')
 with open(os.path.join(out, 'data.json'), 'w', encoding='utf8') as fh:
     json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
 print('cards', len(cards), 'groups', len(group_list), 'images', len(set(img_loc.values())))
