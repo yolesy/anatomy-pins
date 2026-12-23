@@ -8,8 +8,9 @@ needs: pip install zstandard pillow
 writes: out_dir/data.json and out_dir/img/*.webp
 optional: kinds.json next to build.py marks each image as
           C cadaver/specimen photo, D drawing, B bone, R radiology, L living person
-optional: moves.json next to build.py moves every card of an image to another deck:
-          {"<image id>": ["deck", "subdeck"]}  (path below the top deck)
+optional: moves.json next to build.py moves cards to another deck (path below the top deck):
+          {"<image id>": ["deck", "subdeck"]}               every card of an image, or
+          {"<image id>|answer": ["deck", "subdeck"]}        just that one card
 optional: fixes.json next to build.py corrects answers:
           {"old answer": "new answer"} for every card, or
           {"<image id>|old answer": "new answer"} for one image (image id = img/<id>.webp)
@@ -214,9 +215,10 @@ by_path = {(deck_root[did], tuple(p[1:])): did for did, p in decks.items() if p[
 moved, bad = 0, set()
 for k, (did, c) in enumerate(cards):
     h = id_loc[c['g']]
-    if h in MOVES:
-        t = by_path.get((deck_root[did], tuple(MOVES[h])))
-        if t is None: bad.add(' > '.join(MOVES[h])); continue
+    m = MOVES.get(h + '|' + c['a']) or MOVES.get(h)   # one card first, then the whole image
+    if m:
+        t = by_path.get((deck_root[did], tuple(m)))
+        if t is None: bad.add(' > '.join(m)); continue
         cards[k] = (t, c); moved += 1
 bad = {b for b in bad if not any(' > '.join(k[1]) == b for k in by_path)}  # warn only if no export has that deck
 if MOVES: print('cards moved:', moved, ('| deck not found: ' + ', '.join(bad)) if bad else '')
