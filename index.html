@@ -155,10 +155,11 @@ const ABBR = {a:'artery',aa:'arteries',art:'artery',v:'vein',vv:'veins',n:'nerve
   lig:'ligament',ligg:'ligaments',l:'left',lt:'left',r:'right',rt:'right',sup:'superior',inf:'inferior',ant:'anterior',
   post:'posterior',lat:'lateral',med:'medial',int:'internal',ext:'external',br:'branch',a_:'artery',
   proc:'process',tend:'tendon',gl:'gland',lymph:'lymph',prox:'proximal',dist:'distal',
-  musc:'muscle',nerv:'nerve',vein:'vein',arteries:'artery',muscles:'muscle',nerves:'nerve',veins:'vein',ligaments:'ligament'};
+  crura:'crus',taeniae:'tenia',taenia:'tenia',teniae:'tenia',musc:'muscle',nerv:'nerve',vein:'vein',arteries:'artery',muscles:'muscle',nerves:'nerve',veins:'vein',ligaments:'ligament'};
 const STOP = new Set(['of','the','and','to','a_']);
 function norm(s){
   s = s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'');
+  s = s.replace(/\bcommon bile duct\b|\bcbd\b/g,'bile duct');
   s = s.replace(/[’'`]/g,'').replace(/[^a-z0-9֐-׿]+/g,' ').trim();
   return s.split(/\s+/).filter(Boolean).map(w=>{
     w = ABBR[w] || w;
@@ -185,14 +186,40 @@ function variants(ans){
   for(const x of [...v]){ const y=x.replace(/\bcn\s*\d+\b|\bcn\s*[ivx]+\b/gi,' '); if(y!==x) v.add(y) }
   return [...v].map(norm).filter(t=>t.length);
 }
+// opposite terms: a typo must not turn "minor" into "major", "medial" into "lateral", etc.
+const OPP = [['superior','inferior'],['anterior','posterior'],['medial','lateral'],['left','right'],['internal','external'],
+  ['major','minor'],['greater','lesser'],['deep','superficial'],['proximal','distal'],['upper','lower'],['ascending','descending'],
+  ['afferent','efferent'],['abductor','adductor'],['flexor','extensor'],['dorsal','ventral'],['long','short'],['maximus','minimus']];
+const NUMS = t => t.filter(w=>/\d/.test(w) || /^(ii|iii|iv|vi|vii|viii|ix|xi|xii)$/.test(w)).sort().join(' ');
+function clash(inp, ans){
+  const A = new Set(ans);
+  const ni = NUMS(inp), na = NUMS(ans); if(ni && na && ni!==na) return true;   // L4 vs L5, CN VII vs VIII
+  for(const [x,y] of OPP) for(const [w,o] of [[x,y],[y,x]]){
+    if(!A.has(w) || A.has(o)) continue;           // answer names w (and not both)
+    for(const t of inp){ if(A.has(t)) continue; const dw=lev(t,w), d_o=lev(t,o); if(d_o<dw && d_o<=2) return true; }
+  }
+  return false;
+}
 // returns {ok, how}
 function check(input, ans){
+  const r = check1(input, ans); if(r.ok) return r;
+  const tries = [];
+  // side given but the expected answer names none: "L psoas minor M" for "psoas minor muscle"
+  const A = norm(ans), noSide = input.replace(/(^|\s)(l|r|lt|rt|left|right)\.?(?=\s|$)/gi,' ').trim();
+  if(!A.includes('left') && !A.includes('right') && noSide && noSide!==input.trim()) tries.push(noSide);
+  // extra qualifier at the end: "umbilical fissure of liver" for "umbilical fissure"
+  if(!/\bof\b/i.test(ans.replace(/\([^)]*\)/g,'')))
+    for(const t of [input, ...tries]){ const m = t.match(/^(.+?\S\s+\S+?)\s+of\s+(the\s+)?\S+(\s+\S+)?\s*$/i); if(m) tries.push(m[1]); }
+  for(const t of tries){ const r2 = check1(t, ans); if(r2.ok) return {ok:true, how:'part'}; }
+  return r;
+}
+function check1(input, ans){
   const inp = norm(input); if(!inp.length) return {ok:false};
   let best = 0, how = '';
   const full = norm(ans);
   for(const t of variants(ans)){
     const a = inp.join(' '), b = t.join(' ');
-    if(a===b) return {ok:true, how: t===full||t.join(' ')===full.join(' ') ? 'exact':'part'};
+    if(a===b && !clash(inp, full)) return {ok:true, how: t===full||t.join(' ')===full.join(' ') ? 'exact':'part'};
     const s = sim(a,b);
     // order-insensitive token match
     const sa=[...inp].sort().join(' '), sb=[...t].sort().join(' ');
@@ -201,7 +228,7 @@ function check(input, ans){
     if(m>best){best=m}
   }
   const tol = full.join(' ').length <= 6 ? 0.8 : 0.82;
-  if(best>=tol) return {ok:true, how:'fuzzy'};
+  if(best>=tol && !clash(inp, full)) return {ok:true, how:'fuzzy'};
   return {ok:false, close: best>=0.65};
 }
 

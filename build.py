@@ -6,6 +6,11 @@ needs: pip install zstandard pillow
 writes: out_dir/data.json and out_dir/img/*.webp
 optional: kinds.json next to build.py marks each image as
           C cadaver/specimen photo, D drawing, B bone, R radiology, L living person
+optional: moves.json next to build.py moves every card of an image to another deck:
+          {"<image id>": ["deck", "subdeck"]}  (path below the top deck)
+optional: fixes.json next to build.py corrects answers:
+          {"old answer": "new answer"} for every card, or
+          {"<image id>|old answer": "new answer"} for one image (image id = img/<id>.webp)
 """
 import sys, os, re, json, io, zipfile, sqlite3, tempfile, collections, html, hashlib, glob
 import zstandard
@@ -100,6 +105,11 @@ def clean(x):
     x = html.unescape(x).replace('\xa0', ' ')
     return re.sub(r'\s+', ' ', x).strip(' /')
 
+FIXES = {}
+fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixes.json')
+if os.path.exists(fp): FIXES = json.load(open(fp, encoding='utf8'))
+fixed = 0
+
 rows = db.execute('select n.id, n.flds, c.did from notes n join cards c on c.nid=n.id order by c.did, n.id').fetchall()
 groups = {}      # image -> group index
 group_list = []  # {img, w, h, shapes:[geom], ids:{sid:idx}}
@@ -129,14 +139,6 @@ for nid, flds, did in rows:
         c['a'] = c.pop('f')  # answer was typed into the Footer field
     cards.append((did, c))
 
-# ---- deck tree ----
-deck_cards = collections.defaultdict(list)
-for i, (did, c) in enumerate(cards):
-    deck_cards[did].append(i)
-deck_out = []
-for did, path in sorted(decks.items(), key=lambda kv: [p.lower() for p in kv[1]]):
-    deck_out.append({'id': did, 'path': path, 'cards': deck_cards.get(did, [])})
-
 # ---- image kinds (for the "cadavers only" filter) ----
 def dhash(b):
     im = Image.open(io.BytesIO(b)).convert('L').resize((17, 16), Image.BILINEAR); p = im.tobytes()
@@ -145,13 +147,13 @@ KINDS = {}
 kp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kinds.json')
 if os.path.exists(kp):
     KINDS = {h: (k, int(d, 16)) for h, (k, d) in json.load(open(kp)).items()}
-def kind_of(h, b):
-    if h in KINDS: return KINDS[h][0]
-    if not KINDS: return None
-    x = dhash(b)  # image re-encoded slightly differently: match by look instead
-    best = min(KINDS.values(), key=lambda kd: bin(kd[1] ^ x).count('1'))
-    return best[0] if bin(best[1] ^ x).count('1') <= 12 else None
-kind_loc = {}
+def known_id(h, b):
+    # the id this image had when kinds.json was made; if it was re-encoded slightly differently, match by look
+    if h in KINDS or not KINDS: return h
+    x = dhash(b)
+    best = min(KINDS.items(), key=lambda kv: bin(kv[1][1] ^ x).count('1'))
+    return best[0] if bin(best[1][1] ^ x).count('1') <= 12 else h
+kind_loc, id_loc = {}, {}
 
 # ---- images -> one webp file each, named by content hash (safe to cache) ----
 img_loc = {}
@@ -170,10 +172,40 @@ for k, gi in enumerate(order):
     b = o.getvalue()
     h = hashlib.sha1(b).hexdigest()[:12]
     name = 'img/%s.webp' % h
-    kind_loc[gi] = kind_of(h, b)
+    id_loc[gi] = known_id(h, b)
+    kind_loc[gi] = KINDS[id_loc[gi]][0] if id_loc[gi] in KINDS else None
     with open(os.path.join(out, name), 'wb') as fh: fh.write(b)
     img_loc[gi] = name
     if k % 200 == 0: print('images', k, '/', len(order), flush=True)
+
+for did, c in cards:  # answer corrections (image-specific first, then global)
+    k = id_loc[c['g']] + '|' + c['a']
+    if k in FIXES: c['a'] = FIXES[k]; fixed += 1
+    elif c['a'] in FIXES: c['a'] = FIXES[c['a']]; fixed += 1
+
+# ---- moves: every card of an image goes to another deck ----
+MOVES = {}
+mp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'moves.json')
+if os.path.exists(mp): MOVES = json.load(open(mp, encoding='utf8'))
+root = sorted({p[0] for p in decks.values() if p[0] != 'Default'})
+by_path = {tuple(p[1:]): did for did, p in decks.items() if root and p[0] == root[0]}
+moved, bad = 0, set()
+for k, (did, c) in enumerate(cards):
+    h = id_loc[c['g']]
+    if h in MOVES:
+        t = by_path.get(tuple(MOVES[h]))
+        if t is None: bad.add(' > '.join(MOVES[h])); continue
+        cards[k] = (t, c); moved += 1
+if MOVES: print('cards moved:', moved, ('| deck not found: ' + ', '.join(bad)) if bad else '')
+
+# ---- deck tree ----
+deck_cards = collections.defaultdict(list)
+for i, (did, c) in enumerate(cards):
+    deck_cards[did].append(i)
+deck_out = []
+for did, path in sorted(decks.items(), key=lambda kv: [p.lower() for p in kv[1]]):
+    deck_out.append({'id': did, 'path': path, 'cards': deck_cards.get(did, [])})
+
 
 data = {
     'decks': deck_out,
@@ -185,6 +217,7 @@ data['title'] = roots[0] if roots else 'Anki'
 with open(os.path.join(out, 'data.json'), 'w', encoding='utf8') as fh:
     json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
 print('cards', len(cards), 'groups', len(group_list), 'images', len(set(img_loc.values())))
+if FIXES: print('answers corrected:', fixed)
 if KINDS:
     miss = sum(1 for gi in img_loc if not kind_loc.get(gi))
     print('image kinds:', dict(collections.Counter(v for v in kind_loc.values() if v)), '| unlabelled:', miss)
