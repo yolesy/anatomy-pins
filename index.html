@@ -226,7 +226,12 @@ function otherTerm(inp, ans){
   const rest = ans.filter(w=>!skip(w) && !inp.includes(w)); if(!rest.length) return false;
   return inp.some(t=>!skip(t) && !ans.includes(t) && S.vocab.has(t) && rest.every(e=>lev(t,e)>=3 && sim(t,e)<0.75));
 }
+function sideMissing(inp, ans){
+  const isSide = w => w==='left' || w==='right';
+  return ans.some(isSide) && !inp.some(w=>isSide(w) || (!ans.includes(w) && sideOf(w)));
+}
 function clash(inp, ans){
+  if(sideMissing(inp, ans)) return true;          // the answer names a side and none was typed
   if(typeClash(inp, ans)) return true;            // nerve vs artery, vein vs artery...
   if(otherTerm(inp, ans)) return true;            // base vs head, femur vs humerus...
   const A = new Set(ans);
