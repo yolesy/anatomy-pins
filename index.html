@@ -9,18 +9,18 @@
 :root{
   --bg:#f8f3ec; --panel:#fffdf9; --line:#e6d9c8; --ink:#3b2a1e; --muted:#8a7461;
   --accent:#9a5a3c; --tile:#f1e8de; --ok:#e3eedc; --ok-ink:#3f6a35; --ok-line:#a9c49c;
-  --bad:#f6dcd6; --bad-ink:#9b3a2a; --bad-line:#dba497; --plate:#fbf6f3; --field:#f2ebe3;
+  --bad:#f6dcd6; --bad-ink:#9b3a2a; --bad-line:#dba497; --near:#fbe6c8; --near-ink:#94570a; --near-line:#e2b670; --plate:#fbf6f3; --field:#f2ebe3;
   --display:"Frank Ruhl Libre", "David", Georgia, serif;
   --body:"Assistant", "Arial Hebrew", "Segoe UI", system-ui, sans-serif;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#1d1814; --panel:#26201b; --line:#3d342c; --ink:#efe4d8; --muted:#a8968a;
   --accent:#d99a76; --tile:#302822; --ok:#24331f; --ok-ink:#a8d197; --ok-line:#4c6b40;
-  --bad:#3b221d; --bad-ink:#f0a697; --bad-line:#7a4136; --plate:#2b241f; --field:#302922; color-scheme:dark}}
+  --bad:#3b221d; --bad-ink:#f0a697; --bad-line:#7a4136; --near:#402c12; --near-ink:#f3b862; --near-line:#8a6022; --plate:#2b241f; --field:#302922; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#1d1814; --panel:#26201b; --line:#3d342c; --ink:#efe4d8; --muted:#a8968a;
   --accent:#d99a76; --tile:#302822; --ok:#24331f; --ok-ink:#a8d197; --ok-line:#4c6b40;
-  --bad:#3b221d; --bad-ink:#f0a697; --bad-line:#7a4136; --plate:#2b241f; --field:#302922; color-scheme:dark}
+  --bad:#3b221d; --bad-ink:#f0a697; --bad-line:#7a4136; --near:#402c12; --near-ink:#f3b862; --near-line:#8a6022; --plate:#2b241f; --field:#302922; color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5}
 .wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 32px;max-width:1500px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
@@ -42,6 +42,7 @@ aside.rail h2{font-family:var(--display);font-size:1.15rem;margin:0;font-weight:
 .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;overflow:auto;padding:4px;direction:rtl}
 .tile{border:1px solid transparent;background:var(--tile);color:var(--muted);border-radius:9px;height:38px;font-size:.85rem;cursor:pointer;font-variant-numeric:tabular-nums}
 .tile.ok{background:var(--ok);color:var(--ok-ink);border-color:var(--ok-line)}
+.tile.near{background:var(--near);color:var(--near-ink);border-color:var(--near-line)}
 .tile.bad{background:var(--bad);color:var(--bad-ink);border-color:var(--bad-line)}
 .tile.cur{border:2px solid var(--accent);color:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 main.card{padding:20px 22px;display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -63,10 +64,11 @@ label.lbl{font-weight:700;font-size:.92rem}
 #answer{flex:1 1 260px;min-width:0;background:var(--field);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:1.05rem;direction:ltr;text-align:left}
 .result{border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:8px;border:1px solid}
 .result.ok{background:var(--ok);border-color:var(--ok-line)}
+.result.near{background:var(--near);border-color:var(--near-line)}
 .result.bad{background:var(--bad);border-color:var(--bad-line)}
 .result .verdict{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
 .result .verdict b{font-family:var(--display);font-size:1.3rem}
-.result.ok .verdict b{color:var(--ok-ink)} .result.bad .verdict b{color:var(--bad-ink)}
+.result.ok .verdict b{color:var(--ok-ink)} .result.bad .verdict b{color:var(--bad-ink)} .result.near .verdict b{color:var(--near-ink)}
 .result .why{font-size:.85rem;color:var(--muted)}
 .expected bdi{font-weight:700}
 .reveal{max-width:520px;width:100%;margin:6px auto 0;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--plate)}
@@ -192,9 +194,41 @@ function variants(ans){
 // opposite terms: a typo must not turn "minor" into "major", "medial" into "lateral", etc.
 const OPP = [['superior','inferior'],['anterior','posterior'],['medial','lateral'],['left','right'],['internal','external'],
   ['major','minor'],['greater','lesser'],['deep','superficial'],['proximal','distal'],['upper','lower'],['ascending','descending'],
-  ['afferent','efferent'],['abductor','adductor'],['flexor','extensor'],['dorsal','ventral'],['long','short'],['maximus','minimus']];
+  ['afferent','efferent'],['abductor','adductor'],['flexor','extensor'],['dorsal','ventral'],['long','short'],['maximus','minimus'],
+  // different structures whose names are one or two letters apart (each group: all pairs)
+  ...[['magnus','minimus'],['medius','minimus'],['maximus','medius'],['majora','minora'],['majus','minus'],['medial','median','middle'],
+  ['lateralis','medialis','intermedius'],['externus','internus'],['radialis','ulnaris'],['hallucis','pollicis'],['bicep','tricep'],
+  ['tibia','fibula'],['tibial','fibular'],['metacarpal','metatarsal'],['carpal','tarsal'],['condyle','epicondyle'],['thenar','hypothenar'],
+  ['trapezium','trapezius','trapezoid'],['hamate','lunate'],['ileum','ilium'],['coracoid','coronoid'],['incus','uncus'],['bone','lobe'],
+  ['subscapular','suprascapular'],['infraspinous','supraspinous'],['infraspinatus','supraspinatus'],['infraorbital','supraorbital'],
+  ['infratrochlear','supratrochlear'],['stylohyoid','sternohyoid','thyrohyoid','mylohyoid','geniohyoid','omohyoid'],['sternohyoid','sternothyroid'],
+  ['hyoglossus','styloglossus','genioglossus','palatoglossus'],['axillary','maxillary'],['brachial','bronchial'],['perineal','peroneal','pineal'],
+  ['marginal','vaginal'],['buccinator','supinator'],['brachialis','gracilis'],['cecal','ileal'],['parietal','visceral'],['abductor','extensor'],
+  ['base','bone'],['body','bone'],['lobe','lobule'],['paracentral','precentral'],['anterior','inferior'],['anterior','superior'],['posterior','inferior'],['posterior','superior']]
+  .flatMap(g=>g.flatMap((x,i)=>g.slice(i+1).map(y=>[x,y])))];
 const NUMS = t => t.filter(w=>/\d/.test(w) || /^(ii|iii|iv|vi|vii|viii|ix|xi|xii)$/.test(w)).sort().join(' ');
+// structure types: an artery is never a nerve, however similar the rest of the name is
+const TYPES = ['artery','vein','nerve','muscle','ligament','tendon','bone','gland','node','ganglion','plexus','duct'];
+function typeOf(w){   // also recognises a misspelled type word ("arterey", "nerv")
+  if(TYPES.includes(w)) return w;
+  return w.length<4 ? undefined : TYPES.find(t=>lev(w,t) <= (t.length>5 ? 2 : 1));
+}
+function typeClash(inp, ans){
+  if(!ans.some(w=>TYPES.includes(w))) return false;   // expected answer names no type
+  const want = new Set(ans.map(typeOf));
+  return inp.some(w=>{ if(ans.includes(w)) return false; const t=typeOf(w); return !!t && !want.has(t); });
+}
+// a typed word that is a real term elsewhere in the decks, and is not close to any expected word, is a different structure and not a typo
+function otherTerm(inp, ans){
+  if(!S.data) return false;
+  if(!S.vocab) S.vocab = new Set(S.data.cards.flatMap(c=>[c.a,...(c.x||[])]).filter(Boolean).flatMap(norm));
+  const skip = w => w==='left' || w==='right' || TYPES.includes(w);
+  const rest = ans.filter(w=>!skip(w) && !inp.includes(w)); if(!rest.length) return false;
+  return inp.some(t=>!skip(t) && !ans.includes(t) && S.vocab.has(t) && rest.every(e=>lev(t,e)>=3 && sim(t,e)<0.75));
+}
 function clash(inp, ans){
+  if(typeClash(inp, ans)) return true;            // nerve vs artery, vein vs artery...
+  if(otherTerm(inp, ans)) return true;            // base vs head, femur vs humerus...
   const A = new Set(ans);
   const ni = NUMS(inp), na = NUMS(ans); if(ni && na && ni!==na) return true;   // L4 vs L5, CN VII vs VIII
   for(const [x,y] of OPP) for(const [w,o] of [[x,y],[y,x]]){
@@ -203,8 +237,33 @@ function clash(inp, ans){
   }
   return false;
 }
+// right structure, but the side or the structure type is wrong or missing: returns what is wrong, else ''
+function sideOf(w){ return w==='left'||w==='right' ? w : w.length<4 ? undefined : lev(w,'left')<=1 ? 'left' : lev(w,'right')<=(w.length>4?2:1) ? 'right' : undefined; }
+function nearMiss(input, ans){
+  const A = norm(ans), side=[new Set(),new Set()], type=[new Set(),new Set()];
+  const strip = (s,k) => s.replace(/[a-z0-9]+/gi, raw=>{   // k: 0 typed, 1 expected
+    const w = norm(raw)[0]; if(!w) return raw;
+    const typo = k===0 && !A.includes(w);
+    const sd = typo ? sideOf(w) : (w==='left'||w==='right') && w; if(sd){ side[k].add(sd); return ' '; }
+    const ty = typo ? typeOf(w) : TYPES.includes(w) && w; if(ty){ type[k].add(ty); return ' '; }
+    return raw;
+  });
+  if(!check(strip(input,0), strip(ans,1)).ok) return '';
+  const judge = ([got,want], bad, missing) => want.size && [...got].some(x=>!want.has(x)) ? bad : [...want].some(x=>!got.has(x)) ? missing : '';
+  const t = !type[1].size && type[0].size ? 'סוג המבנה שגוי' : judge(type,'סוג המבנה שגוי','חסר סוג המבנה');
+  return [judge(side,'הצד שגוי','חסר הצד'), t].filter(Boolean).join(' וגם ');
+}
 // a card can list other accepted answers (card.x)
+// returns {ok, how}; near is set when only the side or the structure type is off
 function checkCard(input, card){
+  const r = checkAny(input, card); if(r.ok) return r;
+  for(const a of [card.a, ...(card.x||[])]){ const n = nearMiss(input, a); if(n){ r.near = n; break; } }
+  return r;
+}
+const grade = r => r.ok ? 'ok' : r.near ? 'near' : 'bad';   // green / orange / red
+const isBad = v => v==='bad' || v==='near';                 // orange still counts as incorrect
+const nearText = r => `המבנה נכון, אבל ${r.near}`;
+function checkAny(input, card){
   const r = check(input, card.a); if(r.ok) return r;
   for(const alt of card.x||[]){ const r2 = check(input, alt); if(r2.ok) return {ok:true, how:'part'}; if(r2.close) r.close = true; }
   return r;
@@ -220,7 +279,7 @@ function check(input, ans){
   if(!A.includes('left') && !A.includes('right') && noSide && noSide!==input.trim()) tries.push(noSide);
   // extra qualifier at the end: "umbilical fissure of liver" for "umbilical fissure"
   if(!/\bof\b/i.test(ans.replace(/\([^)]*\)/g,'')))
-    for(const t of [input, ...tries]){ const m = t.match(/^(.+?\S\s+\S+?)\s+of\s+(the\s+)?\S+(\s+\S+)?\s*$/i); if(m) tries.push(m[1]); }
+    for(const t of [input, ...tries]){ const m = t.match(/^(.+?\S\s+\S+?)\s+of\s+(the\s+)?\S+(\s+\S+)?\s*$/i); if(m && !clash(norm(t), A)) tries.push(m[1]); }
   for(const t of tries){ const r2 = check1(t, ans); if(r2.ok) return {ok:true, how:'part'}; }
   return r;
 }
@@ -339,7 +398,7 @@ function buildList(){
   if(S.order==='rnd'){ const seed = store.get('shuffle:'+S.K,null) || Math.random(); store.set('shuffle:'+S.K,seed);
     let x = seed*1e9|0; const r=()=>((x=(x*1103515245+12345)&0x7fffffff)/0x7fffffff);
     l = [...l]; for(let i=l.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[l[i],l[j]]=[l[j],l[i]]} }
-  if(S.order==='wrong') l = l.filter(c=>S.prog[c]==='bad');
+  if(S.order==='wrong') l = l.filter(c=>isBad(S.prog[c]));
   S.list = l;
   S.pos = Math.min(store.get('pos:'+S.K+':'+S.order,0), Math.max(0,l.length-1));
 }
@@ -379,7 +438,7 @@ function tryFinish(){
 function summary(){
   if(S.quiz.defer) return summaryDefer();
   const q=S.quiz, tot=q.ids.length;
-  const ok=q.ids.filter(c=>q.res[c]==='ok').length, bad=q.ids.filter(c=>q.res[c]==='bad').length, left=tot-ok-bad;
+  const ok=q.ids.filter(c=>q.res[c]==='ok').length, bad=q.ids.filter(c=>isBad(q.res[c])).length, left=tot-ok-bad;
   const pct = tot?Math.round(ok/tot*100):0;
   const wrong = q.ids.filter(c=>q.res[c]!=='ok');
   $('#main').innerHTML = `
@@ -400,7 +459,7 @@ function summary(){
 /* ---- deferred-answers quiz: review at the end ---- */
 function rvState(i){
   const q=S.quiz, c=q.ids[i], card=S.data.cards[c], r=q.res[c], has=!!card.a;
-  const cls = has ? (r==='ok'?'ok':'bad') : (r==='ok'?'ok':r==='bad'?'bad':'pend');
+  const cls = has ? (r==='ok'||r==='near'?r:'bad') : (r==='ok'?'ok':r==='bad'?'bad':'pend');
   return {q,c,card,r,has,cls};
 }
 function rvInner(i){
@@ -409,6 +468,7 @@ function rvInner(i){
   if(has){
     verdict = r==='ok'?'נכון':'לא נכון';
     if(!mine) why='לא נענה';
+    else if(r==='near') why=nearText(checkCard(mine,card));
     body = `<div>התשובה שלכם: <bdi dir="ltr">${mine?esc(mine):'—'}</bdi></div>
             <div class="expected">התשובה המצופה: <bdi dir="ltr">${esc(card.a)}</bdi></div>${extraHTML(card)}`;
     if(mine) acts = `<button class="btn" data-act="flip" data-i="${i}">${r==='ok'?'סמן כשגוי':'צדקתי, סמן כנכון'}</button>`;
@@ -428,7 +488,7 @@ async function fillReveal(el){
 }
 function scoreHTML(){
   const q=S.quiz, tot=q.ids.length;
-  const ok=q.ids.filter(c=>q.res[c]==='ok').length, bad=q.ids.filter(c=>q.res[c]==='bad').length, left=tot-ok-bad;
+  const ok=q.ids.filter(c=>q.res[c]==='ok').length, bad=q.ids.filter(c=>isBad(q.res[c])).length, left=tot-ok-bad;
   const pct = tot?Math.round(ok/tot*100):0;
   const wrong = q.ids.filter(c=>q.res[c]!=='ok').length;
   return `<div class="result ${pct>=60?'ok':'bad'}">
@@ -472,9 +532,9 @@ function updateTiles(){
 function renderStats(){
   if(S.order==='quiz' && S.quiz && S.quiz.defer && !S.quiz.finished){ const ids=S.quiz.ids, n=ids.filter(c=>S.quiz.ans[c]!==undefined).length;
     $('#stats').innerHTML = `<span>נענו <b>${n}</b></span><span>במבחן <b>${ids.length}</b></span>`; return; }
-  if(S.order==='quiz' && S.quiz){ const ids=S.quiz.ids; let ok=0,bad=0; ids.forEach(c=>{ if(S.quiz.res[c]==='ok')ok++; else if(S.quiz.res[c]==='bad')bad++ });
+  if(S.order==='quiz' && S.quiz){ const ids=S.quiz.ids; let ok=0,bad=0; ids.forEach(c=>{ if(S.quiz.res[c]==='ok')ok++; else if(isBad(S.quiz.res[c]))bad++ });
     $('#stats').innerHTML = `<span>נכון <b>${ok}</b></span><span>שגוי <b>${bad}</b></span><span>במבחן <b>${ids.length}</b></span>`; return; }
-  const all = selCards(); let ok=0,bad=0; all.forEach(c=>{ if(S.prog[c]==='ok')ok++; else if(S.prog[c]==='bad')bad++ });
+  const all = selCards(); let ok=0,bad=0; all.forEach(c=>{ if(S.prog[c]==='ok')ok++; else if(isBad(S.prog[c]))bad++ });
   $('#stats').innerHTML = `<span>נכון <b>${ok}</b></span><span>שגוי <b>${bad}</b></span><span>סה״כ <b>${all.length}</b></span>`;
 }
 function deckLabel(d){ return d.path.slice(1).join(' › ') || d.path[0] }
@@ -550,19 +610,19 @@ async function submit(giveUp){
   if(isDefer()){
     if(card.a && !giveUp && !val.trim()){ $('#answer').focus(); return; }
     S.quiz.ans[id] = (card.a && !giveUp) ? val : '';
-    if(card.a) setProg(id, (!giveUp && checkCard(val,card).ok) ? 'ok' : 'bad'); else store.set('quiz:'+S.K,S.quiz);
+    if(card.a) setProg(id, giveUp ? 'bad' : grade(checkCard(val,card))); else store.set('quiz:'+S.K,S.quiz);
     if(S.pos===S.list.length-1) return summary();
     return next(1);
   }
   if(card.a && !giveUp && !val.trim()){ $('#answer').focus(); return; }
   if(!card.a) return selfGrade(id, card);
   const r = giveUp ? {ok:false} : checkCard(val, card);
-  S.answered = r; setProg(id, r.ok ? 'ok':'bad');
+  S.answered = r; setProg(id, grade(r));
   const url = await imgUrl(card.g);
   const why = r.ok ? (r.how==='exact' ? 'התאמה מלאה' : r.how==='part' ? 'התקבל שם חלופי או חלק מהתשובה' : 'התשובה התקבלה לאחר התאמת אותיות או צורה דקדוקית')
-                   : (giveUp ? 'דילגתם על הכרטיס' : r.close ? 'קרוב, אבל לא מספיק' : 'התשובה לא תואמת');
+                   : (giveUp ? 'דילגתם על הכרטיס' : r.near ? nearText(r) : r.close ? 'קרוב, אבל לא מספיק' : 'התשובה לא תואמת');
   $('#res').innerHTML = `
-    <div class="result ${r.ok?'ok':'bad'}">
+    <div class="result ${grade(r)}">
       <div class="verdict"><b>${r.ok?'נכון':'לא נכון'}</b><span class="why">${why}</span></div>
       <div class="expected">התשובה המצופה: <bdi dir="ltr">${esc(card.a)}</bdi></div>${extraHTML(card)}
       <div class="reveal">${plateHTML(card,true,url)}</div>
