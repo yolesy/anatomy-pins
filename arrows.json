@@ -1,0 +1,21 @@
+{
+ "paste-c513c268cae323578d63e3573d6f8f1f9a74b651|Tendinous intersection of rectus abdominis muscle": [[0.5657, 0.5633, 0.7199, 0.3357]],
+ "paste-9f26733f408ad5c65d0b2d901786e2e0a2398601|Rectus abdominis muscle": [[0.558, 0.6499, 0.7526, 0.854]],
+ "paste-308136663e241796762dedd3796f6b44905a6346|Greater omentum": [[0.4083, 0.14, 0.5582, -0.0925]],
+ "paste-83e3ba756aedfb272dc3206778d15cede7e49769|Falciform ligament of liver": [[0.4481, 0.4982, 0.6264, 0.2842]],
+ "paste-83e3ba756aedfb272dc3206778d15cede7e49769|Gastro-colic ligamnet": [[0.5498, 0.6255, 0.3499, 0.4254]],
+ "paste-9b357477f948c04517dfc89511473056560b75d8|Mesentery": [[0.5758, 0.5627, 0.3627, 0.3706]],
+ "paste-53f61b2b8e4b15fbd586f98ec1903ff4a8fae45b|Gastrocolic ligament": [[0.491, 0.3654, 0.3419, 0.1319]],
+ "paste-082153117ce048b09d9f1dc3799381ae0cbaebb3|Hepato-duodenal ligament of lesser omentum": [[0.4091, 0.3959, 0.5322, 0.6928]],
+ "paste-8b60eb372935d8cecfc91b72e85981378d8dd0fa|Omental foramen": [[0.3093, 0.4668, 0.2241, 0.1515]],
+ "paste-8b60eb372935d8cecfc91b72e85981378d8dd0fa|Lesser omentum": [[0.5403, 0.3679, 0.6649, 0.6585]],
+ "paste-34338b3777e06db9324d9576765fdc9ee97d9e56|transversus abdominal muscle": [[0.8177, 0.9011, 0.6127, 0.7044]],
+ "paste-c955d2274ab5f32c91c0f86f15361e42ca11bff8|transversus abdominis muscle": [[0.1655, 0.3552, -0.0351, 0.5541]],
+ "paste-a02fc48e14244679e9ff8a55c5232ec480313c24|aponeurosis of external abdominal oblique muscle": [[0.4029, 0.1298, 0.6133, -0.0638]],
+ "paste-040c4d50fb4b977e42f00da5fbf8f7e05f48e2de|Pyramidalis muscle": [[0.473, 0.1084, 0.5737, -0.0603], [0.4772, 0.5944, 0.5778, 0.4256]],
+ "paste-591994a14ba9f1e2165959ef6eccfeec52a932c4|Superior epigastric A+V": [[0.389, 0.6852, 0.57, 0.4677]],
+ "paste-a4a42c90a7ef636dc448f6ace5e1ec233977249e|Subcostal N": [[0.7349, 0.411, 0.4955, 0.2357]],
+ "paste-28d7fda3f16dff3d2b5f0f322f0d3ebc3276a7e7|semilunar line": [[0.7443, 0.5863, 0.5353, 0.3942]],
+ "paste-0efc4307ae210e5d969dbcf3eae474a463e7c938|Internal (deep) inguinal ring": [[0.3352, 0.3871, 0.4771, 0.1087]],
+ "paste-9a8bf1f7d564129aef0fc60c365662f5c46071cc|Lesser sac (omental bursa)": [[0.4637, 0.3928, 0.1133, 0.5078]]
+}

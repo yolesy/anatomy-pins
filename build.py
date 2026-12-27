@@ -18,10 +18,12 @@ optional: fixes.json next to build.py corrects answers:
           {"<image id>|old answer": "new answer"} for one image (image id = img/<id>.webp), or
           {"<image id>|old answer#2": "new answer"} for only the 2nd card with that answer on the image;
           null instead of a new answer removes the card from the quiz
+optional: arrows.json next to build.py draws arrows on the pictures of basic cards:
+          {"<image id>|old answer": [[tip x, tip y, tail x, tail y], ...]}, as shares of the width and height
 """
 import sys, os, re, json, io, zipfile, sqlite3, tempfile, collections, html, hashlib, glob
 import zstandard
-from PIL import Image
+from PIL import Image, ImageDraw
 
 MAX_W = 1600
 QUALITY = 66
@@ -128,12 +130,13 @@ for n, arg in enumerate(inputs):
         if did not in did_map: continue
         if len(F) == 2 and src_re.search(F[0]):   # basic card: picture (arrow or numbers drawn on it) + typed answer
             img = tuple(src_re.findall(F[0]))
-            if (n, img) not in groups:
-                groups[(n, img)] = len(group_list)
-                group_list.append({'img': img, 'src': n, 'w': 0, 'h': 0, 'shapes': [], 'ids': {}})
             ans, _, note = clean(F[1]).partition(' - ')
             if not re.search(r'[\u0590-\u05ff]', note): ans, note = clean(F[1]), ''   # split off only a Hebrew explanation
-            c = {'g': groups[(n, img)], 'a': ans, 'q': [], 't': []}
+            gk = (n, img, ans)   # one picture per card, since each card has its own arrow
+            if gk not in groups:
+                groups[gk] = len(group_list)
+                group_list.append({'img': img, 'src': n, 'w': 0, 'h': 0, 'shapes': [], 'ids': {}})
+            c = {'g': groups[gk], 'a': ans, 'q': [], 't': []}
             hint = clean(src_re.sub('', F[0]))
             if hint: c['h'] = 'מספר %s בתמונה' % hint if hint.isdigit() else hint
             if note: c['e'] = note
@@ -203,6 +206,29 @@ order = []
 seen = set()
 for did, c in cards:
     if c['g'] not in seen: seen.add(c['g']); order.append(c['g'])
+ARROWS = {}
+ap = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arrows.json')
+if os.path.exists(ap): ARROWS = json.load(open(ap, encoding='utf8'))
+arrows = 0
+first_answer = {c['g']: c['a'] for _, c in cards}   # basic cards: one answer per picture
+def draw_arrow(im, spec, color='#4d94ff', edge='#ffffff'):
+    if im.width < 900: im = im.resize((im.width * 2, im.height * 2), Image.LANCZOS)   # small scans: keeps the arrow sharp
+    S = 4   # drawn 4 times larger on a mask, then scaled down, for smooth edges
+    W, H = im.size
+    x, y, u, v = spec[0] * W, spec[1] * H, spec[2] * W, spec[3] * H
+    d = ((u - x) ** 2 + (v - y) ** 2) ** .5
+    dx, dy = (u - x) / d, (v - y) / d
+    t = max(3, ((W * W + H * H) ** .5) * .006)   # line thickness
+    head, half, rim = t * 4, t * 1.9, t * .45
+    for col, g in ((edge, rim), (color, 0)):
+        m = Image.new('L', (W * S, H * S), 0)
+        D = ImageDraw.Draw(m)
+        p = lambda along, side: ((x + dx * along - dy * side) * S, (y + dy * along + dx * side) * S)
+        D.polygon([p(head * .8, t / 2 + g), p(d + g, t / 2 + g), p(d + g, -t / 2 - g), p(head * .8, -t / 2 - g)], fill=255)
+        D.polygon([p(-g * 1.5, 0), p(head + g, half + g * 1.6), p(head + g, -half - g * 1.6)], fill=255)
+        im.paste(col, (0, 0), m.resize((W, H), Image.LANCZOS))
+    return im
+
 for k, gi in enumerate(order):
     G = group_list[gi]
     basic = isinstance(G['img'], tuple)
@@ -213,6 +239,8 @@ for k, gi in enumerate(order):
         y = 0
         for x in ims: im.paste(x, ((im.width - x.width) // 2, y)); y += x.height + 12
     if not G['w']: G['w'], G['h'] = im.size
+    if basic:
+        for spec in ARROWS.get(os.path.splitext(G['img'][0])[0] + '|' + first_answer.get(gi, ''), []): im = draw_arrow(im, spec); arrows += 1
     if im.width > MAX_W:
         im = im.resize((MAX_W, round(im.height * MAX_W / im.width)), Image.LANCZOS)
     o = io.BytesIO(); im.save(o, 'WEBP', quality=QUALITY, method=5)
@@ -281,6 +309,7 @@ with open(os.path.join(out, 'data.json'), 'w', encoding='utf8') as fh:
     json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
 print('cards', len(cards), 'groups', len(group_list), 'images', len(set(img_loc.values())))
 if FIXES: print('answers corrected:', fixed)
+if ARROWS: print('arrows drawn:', arrows)
 if removed: print('cards removed:', len(removed))
 if KINDS:
     miss = sum(1 for gi in img_loc if not kind_loc.get(gi))
