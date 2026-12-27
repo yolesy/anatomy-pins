@@ -165,6 +165,7 @@ const STOP = new Set(['of','the','and','to','a_']);
 function norm(s){
   s = s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'');
   s = s.replace(/\bcommon bile duct\b|\bcbd\b/g,'bile duct');
+  s = s.replace(/\b(gastro|hepato|spleno|duodeno|phrenico)[-\s]+(?=[a-z]{4})/g,'$1');   // hepato-duodenal = hepatoduodenal
   s = s.replace(/[’'`]/g,'').replace(/[^a-z0-9֐-׿]+/g,' ').trim();
   return s.split(/\s+/).filter(Boolean).map(w=>{
     w = ABBR[w] || w;
@@ -185,7 +186,8 @@ function variants(ans){
   const v = new Set([ans]);
   const noPar = ans.replace(/\([^)]*\)/g,' ');
   v.add(noPar);
-  (ans.match(/\(([^)]*)\)/g)||[]).forEach(p=>v.add(p.slice(1,-1)));
+  const side = (ans.match(/^\s*(left|right|l|r)\s/i)||[''])[0];   // "Right anterior superior iliac spine (ASIS)": "R ASIS" is right too
+  (ans.match(/\(([^)]*)\)/g)||[]).forEach(p=>{ const t=p.slice(1,-1); v.add(t); if(side && /^[A-Z]{2,6}$/.test(t)) v.add(side+t); });
   ans.split(/\s*[\/;,]\s*|\s+or\s+|\s*=\s*/i).forEach(p=>{ if(p.trim().length>1) v.add(p) });
   noPar.split(/\s*[\/;]\s*/).forEach(p=>{ if(p.trim().length>1) v.add(p) });
   for(const x of [...v]){ const y=x.replace(/\bcn\s*\d+\b|\bcn\s*[ivx]+\b/gi,' '); if(y!==x) v.add(y) }
@@ -203,7 +205,7 @@ const OPP = [['superior','inferior'],['anterior','posterior'],['medial','lateral
   ['subscapular','suprascapular'],['infraspinous','supraspinous'],['infraspinatus','supraspinatus'],['infraorbital','supraorbital'],
   ['infratrochlear','supratrochlear'],['stylohyoid','sternohyoid','thyrohyoid','mylohyoid','geniohyoid','omohyoid'],['sternohyoid','sternothyroid'],
   ['hyoglossus','styloglossus','genioglossus','palatoglossus'],['axillary','maxillary'],['brachial','bronchial'],['perineal','peroneal','pineal'],
-  ['marginal','vaginal'],['buccinator','supinator'],['brachialis','gracilis'],['cecal','ileal'],['parietal','visceral'],['abductor','extensor'],
+  ['marginal','vaginal'],['buccinator','supinator'],['brachialis','gracilis'],['cecal','ileal'],['asis','aiis','psis','piis'],['parietal','visceral'],['abductor','extensor'],
   ['base','bone'],['body','bone'],['lobe','lobule'],['paracentral','precentral'],['anterior','inferior'],['anterior','superior'],['posterior','inferior'],['posterior','superior']]
   .flatMap(g=>g.flatMap((x,i)=>g.slice(i+1).map(y=>[x,y])))];
 const NUMS = t => t.filter(w=>/\d/.test(w) || /^(ii|iii|iv|vi|vii|viii|ix|xi|xii)$/.test(w)).sort().join(' ');

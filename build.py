@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Build the anatomy quiz site data from one or more Anki Image-Occlusion .apkg files.
+"""Build the anatomy quiz site data from one or more Anki .apkg files
+(image occlusion, "image + typing", or basic cards with a picture on the front and the answer on the back).
 
 usage: python3 build.py deck.apkg [other.apkg[=Top deck name] ...] out_dir
        keep the first deck first: saved progress is tied to card order
        "other.apkg=Technion Cards" renames that export's top-level deck
+       "other.apkg=Top deck::Stomach::New name" puts it inside another export's deck
 needs: pip install zstandard pillow
 writes: out_dir/data.json and out_dir/img/*.webp
 optional: kinds.json next to build.py marks each image as
@@ -14,7 +16,8 @@ optional: moves.json next to build.py moves cards to another deck (path below th
 optional: fixes.json next to build.py corrects answers:
           {"old answer": "new answer"} for every card, or
           {"<image id>|old answer": "new answer"} for one image (image id = img/<id>.webp), or
-          {"<image id>|old answer#2": "new answer"} for only the 2nd card with that answer on the image
+          {"<image id>|old answer#2": "new answer"} for only the 2nd card with that answer on the image;
+          null instead of a new answer removes the card from the quiz
 """
 import sys, os, re, json, io, zipfile, sqlite3, tempfile, collections, html, hashlib, glob
 import zstandard
@@ -115,14 +118,28 @@ for n, arg in enumerate(inputs):
     did_map = {}
     for did, path in dl:
         if path[0] == 'Default' and len(path) == 1 and n: continue
-        if rename and path[0] != 'Default': path = [rename] + path[1:]
+        if rename and path[0] != 'Default': path = rename.split('::') + path[1:]
         key = did if n == 0 else '%d:%d' % (n, did)
         did_map[did] = key; decks[key] = path; deck_root[key] = n
     svg_cache = {}
     rows = db.execute('select n.id, n.flds, c.did from notes n join cards c on c.nid=n.id order by c.did, n.id').fetchall()
     for nid, flds, did in rows:
         F = flds.split('\x1f')
-        if did not in did_map or len(F) < 6: continue
+        if did not in did_map: continue
+        if len(F) == 2 and src_re.search(F[0]):   # basic card: picture (arrow or numbers drawn on it) + typed answer
+            img = tuple(src_re.findall(F[0]))
+            if (n, img) not in groups:
+                groups[(n, img)] = len(group_list)
+                group_list.append({'img': img, 'src': n, 'w': 0, 'h': 0, 'shapes': [], 'ids': {}})
+            ans, _, note = clean(F[1]).partition(' - ')
+            if not re.search(r'[\u0590-\u05ff]', note): ans, note = clean(F[1]), ''   # split off only a Hebrew explanation
+            c = {'g': groups[(n, img)], 'a': ans, 'q': [], 't': []}
+            hint = clean(src_re.sub('', F[0]))
+            if hint: c['h'] = 'מספר %s בתמונה' % hint if hint.isdigit() else hint
+            if note: c['e'] = note
+            cards.append((did_map[did], c))
+            continue
+        if len(F) < 6: continue
         typed = len(F) >= 11 and '<svg' in F[9] and src_re.search(F[1])   # "image + typing" card type
         if typed:
             img = src_re.findall(F[1]); q = None
@@ -188,8 +205,13 @@ for did, c in cards:
     if c['g'] not in seen: seen.add(c['g']); order.append(c['g'])
 for k, gi in enumerate(order):
     G = group_list[gi]
-    im = Image.open(io.BytesIO(readers[G['src']](G['img'])))
-    im = im.convert('RGB')
+    basic = isinstance(G['img'], tuple)
+    ims = [Image.open(io.BytesIO(readers[G['src']](x))).convert('RGB') for x in (G['img'] if basic else [G['img']])]
+    im = ims[0]
+    if len(ims) > 1:   # several pictures on one card: stack them
+        im = Image.new('RGB', (max(x.width for x in ims), sum(x.height for x in ims) + 12 * (len(ims) - 1)), 'white')
+        y = 0
+        for x in ims: im.paste(x, ((im.width - x.width) // 2, y)); y += x.height + 12
     if not G['w']: G['w'], G['h'] = im.size
     if im.width > MAX_W:
         im = im.resize((MAX_W, round(im.height * MAX_W / im.width)), Image.LANCZOS)
@@ -197,18 +219,24 @@ for k, gi in enumerate(order):
     b = o.getvalue()
     h = hashlib.sha1(b).hexdigest()[:12]
     name = 'img/%s.webp' % h
-    id_loc[gi] = known_id(h, b)
-    kind_loc[gi] = KINDS[id_loc[gi]][0] if id_loc[gi] in KINDS else None
+    if basic: id_loc[gi], kind_loc[gi] = os.path.splitext(G['img'][0])[0], 'C'   # id = picture's name in Anki; these decks hold no drawings
+    else:
+        id_loc[gi] = known_id(h, b)
+        kind_loc[gi] = KINDS[id_loc[gi]][0] if id_loc[gi] in KINDS else None
     with open(os.path.join(out, name), 'wb') as fh: fh.write(b)
     img_loc[gi] = name
     if k % 200 == 0: print('images', k, '/', len(order), flush=True)
 
 SIDE = re.compile(r'\b(left|right|l|r)\b', re.I)
 nth = collections.Counter()
-for did, c in cards:  # answer corrections (one card first, then one image, then global)
+before = {}  # card -> answer before its correction, so moves.json entries still match
+removed = set()  # these stay in the card list, in no deck, so the other cards keep their numbers and saved progress
+for i, (did, c) in enumerate(cards):  # answer corrections (one card first, then one image, then global)
     old, k = c['a'], id_loc[c['g']] + '|' + c['a']
+    before[i] = old
     nth[c['g'], old] += 1
     kn = '%s#%d' % (k, nth[c['g'], old])
+    if FIXES.get(kn, FIXES.get(k, '')) is None: removed.add(i); continue
     if kn in FIXES: c['a'] = FIXES[kn]; fixed += 1
     elif k in FIXES: c['a'] = FIXES[k]; fixed += 1
     elif old in FIXES: c['a'] = FIXES[old]; fixed += 1
@@ -225,7 +253,7 @@ by_path = {(deck_root[did], tuple(p[1:])): did for did, p in decks.items() if p[
 moved, bad = 0, set()
 for k, (did, c) in enumerate(cards):
     h = id_loc[c['g']]
-    m = MOVES.get(h + '|' + c['a']) or MOVES.get(h)   # one card first, then the whole image
+    m = MOVES.get(h + '|' + c['a']) or MOVES.get(h + '|' + before[k]) or MOVES.get(h)   # one card first, then the whole image
     if m:
         t = by_path.get((deck_root[did], tuple(m)))
         if t is None: bad.add(' > '.join(m)); continue
@@ -236,7 +264,7 @@ if MOVES: print('cards moved:', moved, ('| deck not found: ' + ', '.join(bad)) i
 # ---- deck tree ----
 deck_cards = collections.defaultdict(list)
 for i, (did, c) in enumerate(cards):
-    deck_cards[did].append(i)
+    if i not in removed: deck_cards[did].append(i)
 deck_out = []
 for did, path in sorted(decks.items(), key=lambda kv: [p.lower() for p in kv[1]]):
     deck_out.append({'id': did, 'path': path, 'cards': deck_cards.get(did, [])})
@@ -253,6 +281,7 @@ with open(os.path.join(out, 'data.json'), 'w', encoding='utf8') as fh:
     json.dump(data, fh, ensure_ascii=False, separators=(',', ':'))
 print('cards', len(cards), 'groups', len(group_list), 'images', len(set(img_loc.values())))
 if FIXES: print('answers corrected:', fixed)
+if removed: print('cards removed:', len(removed))
 if KINDS:
     miss = sum(1 for gi in img_loc if not kind_loc.get(gi))
     print('image kinds:', dict(collections.Counter(v for v in kind_loc.values() if v)), '| unlabelled:', miss)
