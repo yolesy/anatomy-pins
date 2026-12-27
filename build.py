@@ -13,7 +13,8 @@ optional: moves.json next to build.py moves cards to another deck (path below th
           {"<image id>|answer": ["deck", "subdeck"]}        just that one card
 optional: fixes.json next to build.py corrects answers:
           {"old answer": "new answer"} for every card, or
-          {"<image id>|old answer": "new answer"} for one image (image id = img/<id>.webp)
+          {"<image id>|old answer": "new answer"} for one image (image id = img/<id>.webp), or
+          {"<image id>|old answer#2": "new answer"} for only the 2nd card with that answer on the image
 """
 import sys, os, re, json, io, zipfile, sqlite3, tempfile, collections, html, hashlib, glob
 import zstandard
@@ -202,10 +203,19 @@ for k, gi in enumerate(order):
     img_loc[gi] = name
     if k % 200 == 0: print('images', k, '/', len(order), flush=True)
 
-for did, c in cards:  # answer corrections (image-specific first, then global)
-    k = id_loc[c['g']] + '|' + c['a']
-    if k in FIXES: c['a'] = FIXES[k]; fixed += 1
-    elif c['a'] in FIXES: c['a'] = FIXES[c['a']]; fixed += 1
+SIDE = re.compile(r'\b(left|right|l|r)\b', re.I)
+nth = collections.Counter()
+for did, c in cards:  # answer corrections (one card first, then one image, then global)
+    old, k = c['a'], id_loc[c['g']] + '|' + c['a']
+    nth[c['g'], old] += 1
+    kn = '%s#%d' % (k, nth[c['g'], old])
+    if kn in FIXES: c['a'] = FIXES[kn]; fixed += 1
+    elif k in FIXES: c['a'] = FIXES[k]; fixed += 1
+    elif old in FIXES: c['a'] = FIXES[old]; fixed += 1
+    side = re.match(r'(left|right)\b', c['a'], re.I)
+    if side and not SIDE.search(old) and c.get('x'):   # the correction added a side: the other accepted answers need it too
+        c['x'] = [x if SIDE.search(x) else side.group(1) + ' ' + x[0].lower() + x[1:] for x in c['x']]
+        c['x'] = list(dict.fromkeys(c['x']))
 
 # ---- moves: every card of an image goes to another deck ----
 MOVES = {}

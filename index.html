@@ -230,6 +230,19 @@ function sideMissing(inp, ans){
   const isSide = w => w==='left' || w==='right';
   return ans.some(isSide) && !inp.some(w=>isSide(w) || (!ans.includes(w) && sideOf(w)));
 }
+// the solution names a muscle, artery, vein or nerve and the typed answer names no type at all.
+// other accepted names that carry no type ("SMA", "CN X", "Vasa recta") are complete as they are
+const NEEDED = ['muscle','artery','vein','nerve'];
+function typeLeftOut(input, card){
+  const key = t => t.filter(w=>w!=='left' && w!=='right').sort().join(' '), bare = t => t.filter(w=>!NEEDED.includes(w));
+  const want = norm(card.a.replace(/\([^)]*\)/g,' ')).filter(w=>NEEDED.includes(w)); if(!want.length) return false;
+  const inp = norm(input); if(inp.some(w=>want.includes(typeOf(w)) || /^[si]m[av]$/.test(w))) return false;
+  const forms = [card.a, ...(card.x||[])].flatMap(variants);
+  const cut = new Set(forms.filter(t=>bare(t).length<t.length).map(t=>key(bare(t))));
+  const best = l => Math.max(0, ...l.map(f=>sim(key(inp),f)));
+  const full = best(forms.filter(t=>bare(t).length===t.length).map(key).filter(f=>f && !cut.has(f)));
+  return !(full>=0.8 && full>best([...cut]));
+}
 function clash(inp, ans){
   if(sideMissing(inp, ans)) return true;          // the answer names a side and none was typed
   if(typeClash(inp, ans)) return true;            // nerve vs artery, vein vs artery...
@@ -261,7 +274,9 @@ function nearMiss(input, ans){
 // a card can list other accepted answers (card.x)
 // returns {ok, how}; near is set when only the side or the structure type is off
 function checkCard(input, card){
-  const r = checkAny(input, card); if(r.ok) return r;
+  let r = checkAny(input, card);
+  if(r.ok && typeLeftOut(input, card)) r = {ok:false, near:'חסר סוג המבנה'};
+  if(r.ok || r.near) return r;
   for(const a of [card.a, ...(card.x||[])]){ const n = nearMiss(input, a); if(n){ r.near = n; break; } }
   return r;
 }
@@ -273,7 +288,7 @@ function checkAny(input, card){
   for(const alt of card.x||[]){ const r2 = check(input, alt); if(r2.ok) return {ok:true, how:'part'}; if(r2.close) r.close = true; }
   return r;
 }
-const extraHTML = card => (card.x&&card.x.length ? `<div class="why">מתקבל גם: <bdi dir="ltr">${card.x.map(esc).join(' · ')}</bdi></div>` : '')
+const extraHTML = (card, x = (card.x||[]).filter(t=>checkCard(t,card).ok)) => (x.length ? `<div class="why">מתקבל גם: <bdi dir="ltr">${x.map(esc).join(' · ')}</bdi></div>` : '')
   + (card.e ? `<div class="note"><bdi>${esc(card.e)}</bdi></div>` : '');
 // returns {ok, how}
 function check(input, ans){
